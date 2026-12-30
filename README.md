@@ -1,7 +1,9 @@
 # Bombard
 
-A first-person cannon game for a few spare minutes: aim, fire, and watch a castle
-come down under real physics. It is planned for desktop and phone browsers.
+A first-person cannon game for a few spare minutes. Fire different projectiles at
+houses, towers and bridges, some timber, some stone, and bring them down under real
+physics. Fun new things to shoot unlock as you play. It is planned for desktop and
+phone browsers.
 
 Bombard is also an excuse to learn how a small game works without an engine such
 as Godot or Three.js, so it draws its own graphics.

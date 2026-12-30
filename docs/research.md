@@ -46,6 +46,34 @@ heavy load, and single steps of 15 to 50 ms appeared in most runs. The test does
 show whether those come from the load or from Box3D, so repeat it on an idle machine
 and on a phone before setting a block limit.
 
+### Timber, stone and collapse, 31 December 2026
+
+A second throwaway test, again C and Box3D in Node.js on the same busy Mac, asks
+whether a house, a tower and a bridge stand up, break and fall. All three stand still
+until they are hit.
+
+| Structure | Parts | What happens |
+| --- | ---: | --- |
+| Timber trestle bridge, 20 m, with an 800 kg cart | 91 | One 458 kg ball at 45 m/s breaks 49 of 66 joints and brings most of it down |
+| Two-storey timber house | 114 | One ball breaks 22 of 96 joints and leaves a hole; the frame stays up. A strong blast inside scatters all of it |
+| Stone tower, 10 m, solid blocks | 320 | Three 1.3-tonne balls at the base move 1% of the blocks |
+| The same tower, with blocks that crack | 320 | Three of the same balls bring it from 9.7 m down to 2.3 m |
+
+What this means for the game:
+
+- **Timber breaks at its joints.** Box3D reports a joint when its load passes a set
+  limit, and the game then removes it. Posts are two halves joined in the middle, so
+  they can snap. Box3D's manual warns that chains of these joints can flex.
+- **Stone has to crack.** Here, blocks within 2 m of a hard hit turn into rubble. At
+  1.2 m, five shots do not topple the tower, so this radius is a main difficulty setting.
+- **Real loads matter.** An overloaded bridge falls before any shot is fired, so check
+  that every level stands on its own.
+- **Let stone settle before showing it.** The tower sinks about 5 cm at first.
+
+Two houses, two towers and a bridge together make 895 parts. Under five shots, that
+scene averages 1.2 to 1.5 ms a step, with a 95th percentile of about 3 ms and single
+steps up to 30 ms. The cause of those spikes is still unknown.
+
 ## Notes for linking Box3D into Blood
 
 - Build Box3D as a static library with Emscripten, then list `box3d` and
@@ -111,4 +139,5 @@ of pages reloading under memory pressure is still open.
 2. **The shot.** First-person aiming by mouse and touch, holding to charge, recoil and
    a cannonball that feels heavy.
 3. **The look.** Light, one shadow map, dust and debris.
-4. **The game.** A goal, a few castles, sound and a quick restart.
+4. **The game.** A few levels of houses, towers and bridges, projectiles to unlock,
+   sound and a quick restart.
