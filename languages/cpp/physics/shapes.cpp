@@ -274,10 +274,10 @@ bool collide(const Body& a, const Body& b, Vec3 approach, int hint, Manifold& ou
     return boxes(a, b, hint, out);
 }
 
-bool collide_ground(const Body& b, Vec3 velocity, Manifold& out) {
+bool collide_ground(const Body& b, const Aabb& box, Vec3 velocity, Manifold& out) {
     // The ground has no other side, so look as far ahead as the part falls in one step.
     const float margin = kMargin + most(-velocity.y * kStep, 0);
-    if (b.low.y > margin || std::fabs(b.at.x) > 150 || std::fabs(b.at.z) > 150) return false;
+    if (box.low.y > margin || std::fabs(b.at.x) > 150 || std::fabs(b.at.z) > 150) return false;
     out.normal = {0, 1, 0};
     out.count = 0;
     if (b.ball) {

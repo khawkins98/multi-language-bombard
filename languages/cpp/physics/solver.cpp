@@ -53,12 +53,17 @@ void push(const Row& r, Vec3 along, float impulse, const ContactRow& c, Motion& 
 
 // ---------------------------------------------------------------- getting ready
 
-const Touch* World::find_touch(std::size_t a, std::size_t b) const {
-    for (int t = first_touch_[b]; t >= 0; t = next_touch_[static_cast<std::size_t>(t)]) if (touches_[static_cast<std::size_t>(t)].a == a) return &touches_[static_cast<std::size_t>(t)];
-    return nullptr;
+int World::find_touch(std::size_t a, std::size_t b) const {
+    for (int t = first_touch_[b]; t >= 0;) {
+        const std::size_t ti = static_cast<std::size_t>(t);
+        if (touches_[ti].a == a) return t;
+        t = next_touch_[ti];
+    }
+    return -1;
 }
 
-void World::touch(std::size_t a, std::size_t b, const Touch* old, const Manifold& m) {
+void World::touch(std::size_t a, std::size_t b, int old_idx, const Manifold& m) {
+    const Touch* old = old_idx >= 0 ? &touches_[static_cast<std::size_t>(old_idx)] : nullptr;
     const Body &p = bodies[a], &q = bodies[b];
     const Mass &ma = mass_[a], &mb = mass_[b];
     ContactRow c{.a = a, .b = b, .first = points_.size(), .count = m.count, .normal = m.normal, .side = {}, .per_a = ma.per_mass, .per_b = mb.per_mass,
@@ -161,82 +166,96 @@ void World::solve() {
 // Starts from last time's answers, which are nearly right for anything at rest.
 void World::warm_start() {
     for (const JointRow& r : rows_) {
-        Motion &a = motion[r.a], &b = motion[r.b];
-        const Mass &ma = mass_[r.a], &mb = mass_[r.b];
+        Motion a = motion[r.a], b = motion[r.b];
+        const Mass ma = mass_[r.a], mb = mass_[r.b];
         const Vec3 twist = r.limp ? r.twist - r.axis * r.stop : r.twist;
         a.v -= r.push * ma.per_mass;
         a.w -= ma.per_inertia * (cross(r.from_a, r.push) + twist);
         b.v += r.push * mb.per_mass;
         b.w += mb.per_inertia * (cross(r.from_b, r.push) + twist);
+        motion[r.a] = a;
+        motion[r.b] = b;
     }
+    const std::span<const PointRow> all_points(points_);
     for (const ContactRow& c : contacts_) {
-        Motion &a = motion[c.a], &b = motion[c.b];
-        for (std::size_t i = c.first; i < c.first + static_cast<std::size_t>(c.count); i++) push(points_[i].row, c.normal, points_[i].row.impulse, c, a, b);
+        Motion a = motion[c.a], b = motion[c.b];
+        for (const PointRow& p : all_points.subspan(c.first, static_cast<std::size_t>(c.count))) push(p.row, c.normal, p.row.impulse, c, a, b);
         for (int i = 0; i < 2; i++) push(c.slide[i], c.side[i], c.slide[i].impulse, c, a, b);
         a.w -= c.twist_a * c.twist;
         b.w += c.twist_b * c.twist;
+        motion[c.a] = a;
+        motion[c.b] = b;
     }
 }
 
 void World::solve_joints(bool biased) {
     constexpr Softness kRigid;
     for (JointRow& r : rows_) {
-        Motion &a = motion[r.a], &b = motion[r.b];
-        const Mass &ma = mass_[r.a], &mb = mass_[r.b];
-        const Shift &sa = shift_[r.a], &sb = shift_[r.b];
+        Motion a = motion[r.a], b = motion[r.b];
+        const Mass ma = mass_[r.a], mb = mass_[r.b];
+        const Shift sa = shift_[r.a], sb = shift_[r.b];
         const Vec3 turned_by = sb.turn - sa.turn;
+        Vec3 r_twist = r.twist, r_push = r.push;
         {
             const Softness& s = r.springy || biased ? r.spring : kRigid;
             const Vec3 off = r.tilt + turned_by;
-            const Vec3 p = r.twist_mass * (b.w - a.w + off * s.bias) * -s.mass - r.twist * s.impulse;
-            r.twist += p;
+            const Vec3 p = r.twist_mass * (b.w - a.w + off * s.bias) * -s.mass - r_twist * s.impulse;
+            r_twist += p;
             a.w -= ma.per_inertia * p;
             b.w += mb.per_inertia * p;
         }
         if (r.limp) {
+            float r_stop = r.stop;
             const float room = r.room - dot(r.axis, turned_by), closing = dot(r.axis, b.w - a.w);
             const float bias = room > 0 ? room * kPerSub : biased ? r.hold.mass * room * r.hold.bias : 0.0f;
             const float mass = (room > 0 || !biased) ? 1.0f : r.hold.mass;
             const float give = (room > 0 || !biased) ? 0.0f : r.hold.impulse;
-            const float p = most(r.stop + r.stop_mass * (mass * closing - bias) - give * r.stop, 0.0f) - r.stop;
-            r.stop += p;
+            const float p = most(r_stop + r.stop_mass * (mass * closing - bias) - give * r_stop, 0.0f) - r_stop;
+            r_stop += p;
+            r.stop = r_stop;
             a.w += ma.per_inertia * (r.axis * p);
             b.w -= mb.per_inertia * (r.axis * p);
         }
         const Softness& s = biased ? r.hold : kRigid;
         const Vec3 gap = r.gap + (sb.move + cross(sb.turn, r.from_b)) - (sa.move + cross(sa.turn, r.from_a));
         const Vec3 rate = (b.v + cross(b.w, r.from_b)) - (a.v + cross(a.w, r.from_a));
-        const Vec3 p = r.push_mass * (rate + gap * s.bias) * -s.mass - r.push * s.impulse;
-        r.push += p;
+        const Vec3 p = r.push_mass * (rate + gap * s.bias) * -s.mass - r_push * s.impulse;
+        r_push += p;
         a.v -= p * ma.per_mass;
         a.w -= ma.per_inertia * cross(r.from_a, p);
         b.v += p * mb.per_mass;
         b.w += mb.per_inertia * cross(r.from_b, p);
+        r.twist = r_twist;
+        r.push = r_push;
+        motion[r.a] = a;
+        motion[r.b] = b;
     }
 }
 
 void World::solve_contacts(bool biased) {
     static const Softness kContact = softness(60, 5);
+    const std::span<PointRow> all_points(points_);
     for (ContactRow& c : contacts_) {
-        Motion &a = motion[c.a], &b = motion[c.b];
-        const Shift &sa = shift_[c.a], &sb = shift_[c.b];
+        Motion a = motion[c.a], b = motion[c.b];
+        const Shift sa = shift_[c.a], sb = shift_[c.b];
+        const Vec3 normal = c.normal;
+        const float ndmove = dot(normal, sb.move - sa.move);
         float pressed = 0;
-        for (std::size_t i = c.first; i < c.first + static_cast<std::size_t>(c.count); i++) {
-            PointRow& p = points_[i];
-            const float gap = p.gap + dot(c.normal, sb.move - sa.move) + dot(sb.turn, p.row.arm_b) - dot(sa.turn, p.row.arm_a);
+        for (PointRow& p : all_points.subspan(c.first, static_cast<std::size_t>(c.count))) {
+            const float gap = p.gap + ndmove + dot(sb.turn, p.row.arm_b) - dot(sa.turn, p.row.arm_a);
             float bias = 0, mass = 1, give = 0;
             if (gap > 0) bias = gap * kPerSub;
             else if (biased) bias = most(kContact.mass * least(gap + 0.001f, 0.0f) * kContact.bias, -kPushOut), mass = kContact.mass, give = kContact.impulse;
             const float before = p.row.impulse;
-            const float wanted = before - p.row.mass * (mass * speed(p.row, c.normal, a, b) + bias) - give * before;
+            const float wanted = before - p.row.mass * (mass * speed(p.row, normal, a, b) + bias) - give * before;
             p.row.impulse = most(wanted, 0);
-            push(p.row, c.normal, p.row.impulse - before, c, a, b);
+            push(p.row, normal, p.row.impulse - before, c, a, b);
             pressed += p.row.impulse;
         }
         const float grip = c.friction * pressed;
         {
             const float before = c.twist, limit = grip * c.lever;
-            c.twist = least(most(before - c.twist_mass * dot(c.normal, b.w - a.w), -limit), limit);
+            c.twist = least(most(before - c.twist_mass * dot(normal, b.w - a.w), -limit), limit);
             a.w -= c.twist_a * (c.twist - before);
             b.w += c.twist_b * (c.twist - before);
         }
@@ -248,20 +267,24 @@ void World::solve_contacts(bool biased) {
             c.slide[i].impulse = wanted[i] * scale;
             push(c.slide[i], c.side[i], c.slide[i].impulse - before[i], c, a, b);
         }
+        motion[c.a] = a;
+        motion[c.b] = b;
     }
 }
 
 void World::bounce() {
+    const std::span<PointRow> all_points(points_);
     for (const ContactRow& c : contacts_) {
         if (c.bounce == 0) continue;
-        for (std::size_t i = c.first; i < c.first + static_cast<std::size_t>(c.count); i++) {
-            PointRow& p = points_[i];
+        for (PointRow& p : all_points.subspan(c.first, static_cast<std::size_t>(c.count))) {
             if (p.speed > -kBounceSpeed || p.total == 0) continue;
-            Motion &a = motion[c.a], &b = motion[c.b];
+            Motion a = motion[c.a], b = motion[c.b];
             const float before = p.row.impulse;
             p.row.impulse = most(before - p.row.mass * (speed(p.row, c.normal, a, b) + c.bounce * p.speed), 0);
             push(p.row, c.normal, p.row.impulse - before, c, a, b);
             p.total += p.row.impulse - before;
+            motion[c.a] = a;
+            motion[c.b] = b;
         }
     }
 }
@@ -301,24 +324,25 @@ void World::finish() {
         if (is_beam(b)) beam_loads_[i] = {};
     }
     touches_.clear();
+    const std::span<const PointRow> all_points(points_);
     for (const ContactRow& c : contacts_) {
         Body &a = bodies[c.a], &b = bodies[c.b];
         Touch t{.a = c.a, .b = c.b, .count = c.count, .axis = c.axis, .slide = {c.slide[0].impulse, c.slide[1].impulse}, .twist = c.twist};
         const float share = 1.0f / static_cast<float>(c.count);
         Vec3 mid_b{};
         float pressed = 0, fastest = 0;
-        std::size_t hardest = c.first;
+        int hardest = 0;
+        const auto pts = all_points.subspan(c.first, static_cast<std::size_t>(c.count));
         for (int i = 0; i < c.count; i++) {
-            const std::size_t k = c.first + static_cast<std::size_t>(i);
-            const PointRow& p = points_[k];
+            const PointRow& p = pts[static_cast<std::size_t>(i)];
             t.place[i] = c.place[i];
             t.push[i] = p.row.impulse;
             pressed += p.total;
             mid_b += c.place[i] * share;
-            if (p.total > 0 && p.speed < fastest) fastest = p.speed, hardest = k;
+            if (p.total > 0 && p.speed < fastest) fastest = p.speed, hardest = i;
         }
         touches_.push_back(t);
-        if (fastest < -kBounceSpeed) meetings.push_back({b.at + b.axes * c.place[hardest - c.first], -fastest, c.a, c.b});
+        if (fastest < -kBounceSpeed) meetings.push_back({b.at + b.axes * c.place[hardest], -fastest, c.a, c.b});
         // What presses on one side is held up by the other, so count half.
         const float force = pressed * (1.0f / kStep);
         const Vec3 mid_w = b.at + b.axes * mid_b;
@@ -369,7 +393,7 @@ void World::finish() {
 }
 
 void World::check_joints() {
-    std::vector<int> limp;
+    limp_.clear();
     bool lost = false;
     for (const JointRow& r : rows_) {
         Joint& j = joints_[r.joint];
@@ -414,7 +438,7 @@ void World::check_joints() {
             }
             if (broke) {
                 if (j.figure >= 0 && !j.limp) {
-                    limp.push_back(j.figure);
+                    limp_.push_back(j.figure);
                 } else {
                     snapped_at = b.at + b.axes * j.at_b;
                     snapped++;
@@ -507,5 +531,5 @@ void World::check_joints() {
         std::erase_if(joints_, [](const Joint& j) { return j.force == 0; });
         links_fresh_ = false;
     }
-    if (!limp.empty()) for (Joint& j : joints_) if (j.figure >= 0 && std::ranges::contains(limp, j.figure)) j.limp = true;
+    if (!limp_.empty()) for (Joint& j : joints_) if (j.figure >= 0 && std::ranges::contains(limp_, j.figure)) j.limp = true;
 }

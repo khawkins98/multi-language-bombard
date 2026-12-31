@@ -31,6 +31,9 @@ struct Body {
     float fatigue = 0, joint_damage = 0;
     // Worked out from the pose whenever it changes.
     Axes axes{};
+};
+
+struct Aabb {
     Vec3 low{}, high{};
 };
 
@@ -136,7 +139,7 @@ struct JointRow {
 };
 
 bool collide(const Body& a, const Body& b, Vec3 approach, int hint, Manifold& out);
-bool collide_ground(const Body& b, Vec3 velocity, Manifold& out);
+bool collide_ground(const Body& b, const Aabb& box, Vec3 velocity, Manifold& out);
 // Where along a line, from 0 to 1, it first meets a part. 2 when it does not.
 float meet(const Body& b, Vec3 from, Vec3 to);
 
@@ -175,8 +178,8 @@ private:
     void wake(std::size_t i);
     void sleep();
 
-    const Touch* find_touch(std::size_t a, std::size_t b) const;
-    void touch(std::size_t a, std::size_t b, const Touch* old, const Manifold& m);
+    int find_touch(std::size_t a, std::size_t b) const;
+    void touch(std::size_t a, std::size_t b, int old_idx, const Manifold& m);
     void solve();
     void prepare_joints();
     void warm_start();
@@ -202,9 +205,11 @@ private:
 
     std::vector<std::size_t> awake_, rank_;  // The awake parts, and where each is in that list.
     std::vector<std::size_t> seen_, parent_;
+    std::vector<Aabb> aabb_;
     std::vector<Mass> mass_;
     std::vector<Shift> shift_;
     std::vector<ContactRow> contacts_;
     std::vector<PointRow> points_;
     std::vector<JointRow> rows_;
+    std::vector<int> limp_;
 };

@@ -4,8 +4,10 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <numbers>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -51,8 +53,8 @@ IMPORT(gl_draw_arrays_instanced) void gl_draw_arrays_instanced(int mode, int fir
 namespace {
 
 constexpr int kShadowSize = 2048;
-constexpr int kThing = 21;
-constexpr int kInst = 22;
+constexpr std::size_t kThing = 21;
+constexpr std::size_t kInst = 22;
 constexpr int kCubeCorners = 36;
 constexpr int kRings = 12;
 constexpr int kSides = 18;
@@ -189,7 +191,7 @@ struct Program {
 };
 
 struct Glass {
-    int idx;
+    std::size_t offset;
     float dist;
 };
 
@@ -207,7 +209,7 @@ struct Graphics {
     Mat4 view{};
     std::vector<float> in;
     std::vector<float> list;
-    std::array<std::vector<int>, 4> groups;
+    std::array<std::vector<std::size_t>, 4> groups;
     std::vector<Glass> glass;
 
     Graphics() {
@@ -271,25 +273,31 @@ struct Graphics {
         gl_draw_arrays_instanced(kTriangles, first, count, n);
     }
 
-    void put(std::size_t to, std::size_t from, const std::array<float, 3>& paint) {
-        for (std::size_t i = 0; i < 10; ++i) { list[to + i] = in[from + i]; }
-        const float shade = in[from + 10];
-        const int kind = static_cast<int>(in[from + 12]);
+    __attribute__((always_inline)) void put(std::span<float, kInst> dst, std::span<const float, kThing> src, const std::array<float, 3>& paint) const {
+        const float shade = src[10];
+        const int kind = static_cast<int>(src[12]);
+        const float s13 = src[13], s14 = src[14], s15 = src[15], s16 = src[16];
+        const float s17 = src[17], s18 = src[18], s19 = src[19], s20 = src[20];
+        std::memcpy(dst.data(), src.data(), 10 * sizeof(float));
         if (kind == kLookShot) {
-            for (int c = 0; c < 3; ++c) { list[to + 10 + c] = shade * 0.15f + paint[c] * 0.85f; }
+            dst[10] = shade * 0.15f + paint[0] * 0.85f;
+            dst[11] = shade * 0.15f + paint[1] * 0.85f;
+            dst[12] = shade * 0.15f + paint[2] * 0.85f;
         } else {
-            const auto& tint = kTints[(kind >= 0 && kind < 9) ? kind : 0];
-            for (int c = 0; c < 3; ++c) { list[to + 10 + c] = tint[c] * shade; }
+            const auto& tint = kTints[(kind >= 0 && kind < 9) ? static_cast<std::size_t>(kind) : 0];
+            dst[10] = tint[0] * shade;
+            dst[11] = tint[1] * shade;
+            dst[12] = tint[2] * shade;
         }
-        list[to + 13] = (kind == kLookGlass) ? kGlassAlpha : 1.0f;
-        list[to + 14] = in[from + 13];
-        list[to + 15] = in[from + 14];
-        list[to + 16] = in[from + 15];
-        list[to + 17] = in[from + 19];
-        list[to + 18] = in[from + 16];
-        list[to + 19] = in[from + 17];
-        list[to + 20] = in[from + 18];
-        list[to + 21] = in[from + 20];
+        dst[13] = (kind == kLookGlass) ? kGlassAlpha : 1.0f;
+        dst[14] = s13;
+        dst[15] = s14;
+        dst[16] = s15;
+        dst[17] = s19;
+        dst[18] = s16;
+        dst[19] = s17;
+        dst[20] = s18;
+        dst[21] = s20;
     }
 
     void frame(int count, int width, int height) {
@@ -310,10 +318,12 @@ struct Graphics {
         for (auto& g : groups) { g.clear(); }
         glass.clear();
 
-        for (int i = 0; i < count; ++i) {
-            const std::size_t k = 12 + static_cast<std::size_t>(i) * kThing;
-            const float x = in[k], y = in[k + 1], z = in[k + 2];
-            const float hx = in[k + 7], hy = in[k + 8], hz = in[k + 9];
+        const std::span<const float> in_span(in);
+        std::size_t k = 12;
+        for (int i = 0; i < count; ++i, k += kThing) {
+            const std::span<const float, kThing> s(in_span.subspan(k, kThing));
+            const float x = s[0], y = s[1], z = s[2];
+            const float hx = s[7], hy = s[8], hz = s[9];
             const float reach = std::sqrt((hx * hx + hy * hy) + hz * hz);
             bool seen = true;
             for (const auto& p : edges) {
@@ -322,25 +332,36 @@ struct Graphics {
                     break;
                 }
             }
-            const int kind = static_cast<int>(in[k + 12]);
+            const int kind = static_cast<int>(s[12]);
             if (kind == kLookGlass) {
                 if (!seen) continue;
                 const float dx = x - eye.x, dy = y - eye.y, dz = z - eye.z;
-                glass.push_back({i, (dx * dx + dy * dy) + dz * dz});
+                glass.push_back({k, (dx * dx + dy * dy) + dz * dz});
             } else {
-                const int ball = in[k + 11] != 0.0f ? 2 : 0;
-                groups[ball + (seen ? 1 : 0)].push_back(i);
+                const int ball = s[11] != 0.0f ? 2 : 0;
+                groups[static_cast<std::size_t>(ball + (seen ? 1 : 0))].push_back(k);
             }
         }
-        std::sort(glass.begin(), glass.end(), [](Glass a, Glass b) { return a.dist != b.dist ? a.dist > b.dist : a.idx < b.idx; });
+        std::sort(glass.begin(), glass.end(), [](Glass a, Glass b) { return a.dist != b.dist ? a.dist > b.dist : a.offset < b.offset; });
 
         const std::size_t total = groups[0].size() + groups[1].size() + groups[2].size() + groups[3].size() + glass.size();
         if (list.size() < total * kInst) { list.resize(total * kInst * 2); }
+        const std::span<float> list_span(list);
         std::size_t to = 0;
         for (const auto& g : groups) {
-            for (int i : g) { put((to++) * kInst, 12 + static_cast<std::size_t>(i) * kThing, paint); }
+            for (std::size_t off : g) {
+                put(std::span<float, kInst>(list_span.subspan(to, kInst)),
+                    std::span<const float, kThing>(in_span.subspan(off, kThing)),
+                    paint);
+                to += kInst;
+            }
         }
-        for (const auto& g : glass) { put((to++) * kInst, 12 + static_cast<std::size_t>(g.idx) * kThing, paint); }
+        for (const auto& g : glass) {
+            put(std::span<float, kInst>(list_span.subspan(to, kInst)),
+                std::span<const float, kThing>(in_span.subspan(g.offset, kThing)),
+                paint);
+            to += kInst;
+        }
 
         const int hidden_boxes = static_cast<int>(groups[0].size());
         const int boxes = static_cast<int>(groups[1].size());

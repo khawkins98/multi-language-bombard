@@ -17,15 +17,26 @@ constexpr float kCellsPerMetre = 0.8f;
 constexpr int kAcross = 32, kUp = 16;
 constexpr std::size_t kCells = static_cast<std::size_t>(kAcross * kUp * kAcross);
 
+constexpr std::size_t kNone = std::numeric_limits<std::size_t>::max();
+
 int cell(float v) { return static_cast<int>(std::floor(v * kCellsPerMetre)); }
 
 template <typename Visit>
 void each_cell(Vec3 low, Vec3 high, Visit visit) {
-    for (int y = cell(low.y); y <= cell(high.y); y++) for (int z = cell(low.z); z <= cell(high.z); z++) for (int x = cell(low.x); x <= cell(high.x); x++)
-        visit(static_cast<std::size_t>((x & (kAcross - 1)) + (z & (kAcross - 1)) * kAcross + (y & (kUp - 1)) * (kAcross * kAcross)));
+    const int y0 = cell(low.y), y1 = cell(high.y);
+    const int z0 = cell(low.z), z1 = cell(high.z);
+    const int x0 = cell(low.x), x1 = cell(high.x);
+    for (int y = y0; y <= y1; y++) {
+        const std::size_t yoff = static_cast<std::size_t>((y & (kUp - 1)) * (kAcross * kAcross));
+        for (int z = z0; z <= z1; z++) {
+            const std::size_t zoff = yoff + static_cast<std::size_t>((z & (kAcross - 1)) * kAcross);
+            for (int x = x0; x <= x1; x++)
+                visit(zoff + static_cast<std::size_t>(x & (kAcross - 1)));
+        }
+    }
 }
 
-bool near(const Body& a, const Body& b) {
+inline bool near(const Aabb& a, const Aabb& b) {
     return a.low.x <= b.high.x && b.low.x <= a.high.x && a.low.y <= b.high.y && b.low.y <= a.high.y && a.low.z <= b.high.z && b.low.z <= a.high.z;
 }
 
@@ -42,6 +53,7 @@ void World::reset() {
     *this = World{};
     bodies.push_back({.awake = false, .friction = 0.6f, .axes = axes_of({})});
     motion.emplace_back();
+    aabb_.emplace_back();
     mass_.emplace_back();
     beam_loads_.emplace_back();
 }
@@ -49,16 +61,17 @@ void World::reset() {
 // Works out what follows from a part's pose. The space a ball takes includes where it is going.
 void World::refresh(std::size_t i) {
     Body& b = bodies[i];
+    Aabb& box = aabb_[i];
     b.axes = axes_of(b.turn);
     mass_[i] = {b.per_mass, turned(b.axes, b.per_inertia)};
     const Vec3 around = b.ball ? b.half : absolute(b.axes.x) * b.half.x + absolute(b.axes.y) * b.half.y + absolute(b.axes.z) * b.half.z;
     constexpr Vec3 margin{kMargin, kMargin, kMargin};
-    b.low = b.at - around - margin;
-    b.high = b.at + around + margin;
+    box.low = b.at - around - margin;
+    box.high = b.at + around + margin;
     if (!b.ball) return;
     const Vec3 path = motion[i].v * kStep;
-    b.low += {least(path.x, 0), least(path.y, 0), least(path.z, 0)};
-    b.high += {most(path.x, 0), most(path.y, 0), most(path.z, 0)};
+    box.low += {least(path.x, 0), least(path.y, 0), least(path.z, 0)};
+    box.high += {most(path.x, 0), most(path.y, 0), most(path.z, 0)};
 }
 
 int World::add(Body b, float density, Vec3 velocity) {
@@ -79,6 +92,7 @@ int World::add(Body b, float density, Vec3 velocity) {
     b.per_mass = 1 / b.mass;
     bodies.push_back(b);
     motion.push_back({velocity, {}});
+    aabb_.emplace_back();
     mass_.emplace_back();
     beam_loads_.emplace_back();
     refresh(bodies.size() - 1);
@@ -211,9 +225,9 @@ void World::build_grid() {
     if (grid_fresh_) return;
     grid_fresh_ = true;
     cells_.assign(kCells + 1, 0);
-    for (std::size_t i = 1; i < bodies.size(); i++) if (bodies[i].live) each_cell(bodies[i].low, bodies[i].high, [&](std::size_t c) { cells_[c]++; });
+    for (std::size_t i = 1; i < bodies.size(); i++) if (bodies[i].live) each_cell(aabb_[i].low, aabb_[i].high, [&](std::size_t c) { cells_[c]++; });
     cell_parts_.resize(run_up(cells_));
-    for (std::size_t i = bodies.size() - 1; i > 0; i--) if (bodies[i].live) each_cell(bodies[i].low, bodies[i].high, [&](std::size_t c) { cell_parts_[--cells_[c]] = static_cast<std::uint32_t>(i); });
+    for (std::size_t i = bodies.size() - 1; i > 0; i--) if (bodies[i].live) each_cell(aabb_[i].low, aabb_[i].high, [&](std::size_t c) { cell_parts_[--cells_[c]] = static_cast<std::uint32_t>(i); });
 }
 
 void World::link_partners() {
@@ -230,12 +244,12 @@ void World::find_contacts() {
     link_partners();
     contacts_.clear();
     points_.clear();
-    rank_.resize(bodies.size());
+    rank_.assign(bodies.size(), kNone);
     for (std::size_t k = 0; k < awake_.size(); k++) rank_[awake_[k]] = k;
     first_touch_.assign(bodies.size(), -1);
     next_touch_.clear();
     for (const Touch& t : touches_) link(t);
-    seen_.assign(bodies.size(), std::numeric_limits<std::size_t>::max());
+    seen_.assign(bodies.size(), kNone);
     // The list grows while this runs, when something that sleeps is touched.
     for (std::size_t k = 0; k < awake_.size(); k++) meet_neighbours(k);
 }
@@ -250,22 +264,37 @@ void World::meet_neighbours(std::size_t rank) {
     const std::size_t i = awake_[rank];
     seen_[i] = rank;
     // Joined parts do not collide.
-    for (std::uint32_t k = links_[i]; k < links_[i + 1]; k++) seen_[link_parts_[k]] = rank;
+    const std::uint32_t lb = links_[i], le = links_[i + 1];
+    for (const std::uint32_t partner : std::span(link_parts_).subspan(lb, le - lb)) seen_[partner] = rank;
+    const Aabb bi = aabb_[i];
     Manifold found;
-    if (seen_[0] != rank && collide_ground(bodies[i], motion[i].v, found)) touch(0, i, find_touch(0, i), found);
-    each_cell(bodies[i].low, bodies[i].high, [&](std::size_t c) {
-        for (std::uint32_t k = cells_[c]; k < cells_[c + 1]; k++) {
-            const std::size_t j = cell_parts_[k];
-            if (seen_[j] == rank) continue;
-            seen_[j] = rank;
-            if ((bodies[j].awake && rank_[j] < rank) || !near(bodies[i], bodies[j])) continue;
-            const std::size_t a = std::min(i, j), b = std::max(i, j);
-            const Touch* old = find_touch(a, b);
-            if (!collide(bodies[a], bodies[b], (motion[b].v - motion[a].v) * kStep, old ? old->axis : -1, found)) continue;
-            wake(j);
-            touch(a, b, old, found);
+    if (seen_[0] != rank && collide_ground(bodies[i], bi, motion[i].v, found)) touch(0, i, find_touch(0, i), found);
+    const std::span<const std::uint32_t> parts_span(cell_parts_);
+    const int y0 = cell(bi.low.y), y1 = cell(bi.high.y);
+    const int z0 = cell(bi.low.z), z1 = cell(bi.high.z);
+    const int x0 = cell(bi.low.x), x1 = cell(bi.high.x);
+    for (int y = y0; y <= y1; y++) {
+        const std::size_t yoff = static_cast<std::size_t>((y & (kUp - 1)) * (kAcross * kAcross));
+        for (int z = z0; z <= z1; z++) {
+            const std::size_t zoff = yoff + static_cast<std::size_t>((z & (kAcross - 1)) * kAcross);
+            for (int x = x0; x <= x1; x++) {
+                const std::size_t c = zoff + static_cast<std::size_t>(x & (kAcross - 1));
+                const std::uint32_t begin = cells_[c], end = cells_[c + 1];
+                for (const std::uint32_t raw_j : parts_span.subspan(begin, end - begin)) {
+                    const std::size_t j = raw_j;
+                    if (seen_[j] == rank) continue;
+                    seen_[j] = rank;
+                    if (rank_[j] < rank || !near(bi, aabb_[j])) continue;
+                    const std::size_t a = std::min(i, j), b = std::max(i, j);
+                    const int old_idx = find_touch(a, b);
+                    const int hint = old_idx >= 0 ? touches_[static_cast<std::size_t>(old_idx)].axis : -1;
+                    if (!collide(bodies[a], bodies[b], (motion[b].v - motion[a].v) * kStep, hint, found)) continue;
+                    wake(j);
+                    touch(a, b, old_idx, found);
+                }
+            }
         }
-    });
+    }
 }
 
 bool World::ray(Vec3 from, Vec3 to, Vec3& out) {
@@ -294,7 +323,7 @@ bool World::ray(Vec3 from, Vec3 to, Vec3& out) {
 void World::wake(std::size_t i) {
     if (bodies[i].awake || !bodies[i].live) return;
     const std::size_t island = bodies[i].island;
-    rank_.resize(bodies.size());
+    rank_.resize(bodies.size(), kNone);
     first_touch_.resize(bodies.size(), -1);
     for (std::size_t k = 1; k < bodies.size(); k++) {
         Body& b = bodies[k];
