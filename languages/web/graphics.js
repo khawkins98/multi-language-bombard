@@ -2,8 +2,8 @@
 import { SHADERS } from "./shaders.js";
 
 const SHADOW_SIZE = 2048;
-const THING = 19; // Floats in a thing the game lists.
-const INST = 20; // Floats in an instance sent to the graphics card (80 bytes).
+const THING = 21; // Floats in a thing the game lists.
+const INST = 22; // Floats in an instance sent to the graphics card (88 bytes).
 const CUBE_CORNERS = 36, RINGS = 12, SIDES = 18;
 const LOOK = { glass: 4, shot: 7 };
 // Red, green and blue for ground, timber, brick, stone, glass, metal, dummy, shot and cart. A shot takes the paint colour instead.
@@ -120,12 +120,13 @@ export function createGraphics(gl) {
         gl.vertexAttribPointer(3, 4, gl.FLOAT, false, stride, start + 12);
         gl.vertexAttribPointer(4, 3, gl.FLOAT, false, stride, start + 28);
         gl.vertexAttribPointer(5, 4, gl.FLOAT, false, stride, start + 40);
-        gl.vertexAttribPointer(6, 3, gl.FLOAT, false, stride, start + 56);
-        gl.vertexAttribPointer(7, 3, gl.FLOAT, false, stride, start + 68);
+        gl.vertexAttribPointer(6, 4, gl.FLOAT, false, stride, start + 56);
+        gl.vertexAttribPointer(7, 4, gl.FLOAT, false, stride, start + 72);
         gl.drawArraysInstanced(gl.TRIANGLES, first, count, n);
     }
 
-    // Writes one 20-float instance: place, turn and size, base RGBA colour, then six face stresses verbatim.
+    // Writes one 22-float instance: place, turn, size, base RGBA colour,
+    // (-X, -Y, -Z, stress_mid), then (+X, +Y, +Z, damage).
     function put(to, things, from, paint) {
         for (let i = 0; i < 10; i++) list[to + i] = things[from + i];
         const shade = things[from + 10], kind = things[from + 12] | 0;
@@ -135,11 +136,18 @@ export function createGraphics(gl) {
             for (let c = 0; c < 3; c++) list[to + 10 + c] = TINTS[kind * 3 + c] * shade;
         }
         list[to + 13] = kind === LOOK.glass ? GLASS_ALPHA : 1;
-        for (let i = 0; i < 6; i++) list[to + 14 + i] = things[from + 13 + i];
+        list[to + 14] = things[from + 13];
+        list[to + 15] = things[from + 14];
+        list[to + 16] = things[from + 15];
+        list[to + 17] = things[from + 19];
+        list[to + 18] = things[from + 16];
+        list[to + 19] = things[from + 17];
+        list[to + 20] = things[from + 18];
+        list[to + 21] = things[from + 20];
     }
 
     return {
-        /** Draws one frame. `things` holds 19 floats for each of `count` things. */
+        /** Draws one frame. `things` holds 21 floats for each of `count` things. */
         frame(things, count, eye, direction, { width, height, sky, paint }) {
             const aspect = width / height;
             // Keep about the same width in view on a tall phone as on a wide screen, within reason.

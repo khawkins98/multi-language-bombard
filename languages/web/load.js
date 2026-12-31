@@ -12,7 +12,7 @@ export const LEVELS = ["Cottage", "Footbridge", "Watchtower", "Siege", "Small ma
 export const SHOTS = ["Iron ball", "Boulder", "Bomb", "Bouncy ball", "Grapeshot"];
 export const SOUNDS = ["fire", "timber", "stone", "ground", "bounce", "snap", "crack", "blast", "glass"];
 export const PHASE = { settling: 0, playing: 1, ending: 2, finished: 3 };
-export const THING = 19;
+export const THING = 21;
 const READ = ["phase", "score", "stars", "shots", "bombs", "reload", "parts", "moving", "broken", "cracked", "ringX", "ringY", "ringZ", "dummies", "down", "eyeX", "eyeY", "eyeZ", "yaw", "pitch"];
 
 /** Starts a module from its bytes or a compiled WebAssembly.Module. `imports` receives a function that reads its memory as floats. */
@@ -46,8 +46,8 @@ export async function loadPhysics(wasm) {
     return { x, h, memory: size, into: (array) => (target = array), step: () => x.phys_step(h) };
 }
 
-const REPORTS = { phys_hits: 6, phys_knocks: 6, phys_crushed: 2, phys_poses: 7, phys_stress: 6 };
-const ORDERS = ["phys_reset", "phys_hold", "phys_box", "phys_chunk", "phys_ball", "phys_remove", "phys_weld", "phys_limb", "phys_blast", "phys_awake", "phys_broken"];
+const REPORTS = { phys_hits: 6, phys_knocks: 6, phys_crushed: 3, phys_poses: 7, phys_stress: 8 };
+const ORDERS = ["phys_reset", "phys_hold", "phys_box", "phys_chunk", "phys_transfer_joints", "phys_ball", "phys_remove", "phys_weld", "phys_limb", "phys_blast", "phys_awake", "phys_broken"];
 
 /**
  * A game that runs on a physics module and draws through `graphics.frame(things, count, eye, direction, options)`.
