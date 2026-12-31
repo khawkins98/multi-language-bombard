@@ -99,7 +99,15 @@ void World::remove(std::size_t i) {
 void World::join(std::size_t a, std::size_t b, Vec3 at, float force, float torque, float turn, float bend, int figure) {
     if (joints_.size() >= kMaxJoints || !is_live(a) || !is_live(b)) __builtin_trap();
     const Body &p = bodies[a], &q = bodies[b];
-    joints_.push_back({.a = a, .b = b, .at_a = to_local(p.axes, at - p.at), .at_b = to_local(q.axes, at - q.at), .rest = reversed(p.turn) * q.turn,
+    const Vec3 at_b = to_local(q.axes, at - q.at);
+    const float ux = std::fabs(at_b.x) / most(q.half.x, 1e-4f);
+    const float uy = std::fabs(at_b.y) / most(q.half.y, 1e-4f);
+    const float uz = std::fabs(at_b.z) / most(q.half.z, 1e-4f);
+    Vec3 normal_b{};
+    if (uy >= ux && uy >= uz) normal_b = {0, at_b.y < 0 ? 1.0f : -1.0f, 0};
+    else if (ux >= uz) normal_b = {at_b.x < 0 ? 1.0f : -1.0f, 0, 0};
+    else normal_b = {0, 0, at_b.z < 0 ? 1.0f : -1.0f};
+    joints_.push_back({.a = a, .b = b, .at_a = to_local(p.axes, at - p.at), .at_b = at_b, .normal_b = normal_b, .rest = reversed(p.turn) * q.turn,
                        .force = force, .torque = torque, .turn = turn, .bend = 2 * sine(bend * 0.5f), .figure = figure});
     links_fresh_ = false;
 }

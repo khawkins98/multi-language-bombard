@@ -1,5 +1,5 @@
 // Moves the awake parts by one step. Every joint and contact is a spring that is stiff but heavily damped, solved one
-// after another, four times a step.
+// after another, six times a step.
 #include "world.hpp"
 #include <algorithm>
 
@@ -7,13 +7,13 @@ namespace {
 
 constexpr float kGravity = 10;
 constexpr float kMostSpin = 47;       // Radians a second: a quarter of a turn in two steps.
-constexpr float kPushOut = 3;         // Metres a second at which overlapping parts may be pushed apart.
+constexpr float kPushOut = 4.5f;      // Metres a second at which overlapping parts may be pushed apart.
 constexpr float kBounceSpeed = 1;     // Slower meetings do not bounce, and are not worth reporting.
 constexpr float kSamePlace = 0.0025f;  // The square of 5 cm.
 constexpr float kRolling = 0.05f;
 constexpr float kDrag = 0.05f;        // The share of its speed a part loses in a second, roughly.
-constexpr float kSpinDrag = 0.6f;
-constexpr float kStillSpeed = 0.05f;  // Metres a second. Slower parts count as still.
+constexpr float kSpinDrag = 1.0f;
+constexpr float kStillSpeed = 0.06f;  // Metres a second. Slower parts count as still.
 constexpr float kLimpForce = 8;       // How much harder a limp limb holds on.
 
 Softness softness(float hertz, float damping) {
@@ -81,7 +81,7 @@ void World::touch(std::size_t a, std::size_t b, const Touch* old, const Manifold
 }
 
 void World::prepare_joints() {
-    static const Softness kStrong = softness(50, 5), kWeak = softness(20, 5), kLimp = softness(1, 1);
+    static const Softness kStrong = softness(75, 4), kWeak = softness(35, 4), kLimp = softness(1, 1);
     rows_.clear();
     for (std::size_t i = 0; i < joints_.size(); i++) {
         const Joint& j = joints_[i];
@@ -193,7 +193,7 @@ void World::solve_joints(bool biased) {
 }
 
 void World::solve_contacts(bool biased) {
-    static const Softness kContact = softness(30, 10);
+    static const Softness kContact = softness(60, 5);
     for (ContactRow& c : contacts_) {
         Motion &a = motion[c.a], &b = motion[c.b];
         const Shift &sa = shift_[c.a], &sb = shift_[c.b];
@@ -246,11 +246,17 @@ void World::bounce() {
 // ---------------------------------------------------------------- what came of it
 
 void World::finish() {
-    for (const std::size_t i : awake_) bodies[i].load = bodies[i].strain = 0;
+    for (const std::size_t i : awake_) {
+        Body& b = bodies[i];
+        b.load = b.strain = b.peak_force = b.peak_along = 0;
+        for (int k = 0; k < 6; k++) b.face_load[k] = b.face_strain[k] = 0;
+    }
     touches_.clear();
     for (const ContactRow& c : contacts_) {
         Body &a = bodies[c.a], &b = bodies[c.b];
         Touch t{.a = c.a, .b = c.b, .count = c.count, .axis = c.axis, .slide = {c.slide[0].impulse, c.slide[1].impulse}, .twist = c.twist};
+        const float share = 1.0f / static_cast<float>(c.count);
+        Vec3 mid_b{};
         float pressed = 0, fastest = 0;
         std::size_t hardest = c.first;
         for (int i = 0; i < c.count; i++) {
@@ -259,13 +265,32 @@ void World::finish() {
             t.place[i] = c.place[i];
             t.push[i] = p.row.impulse;
             pressed += p.total;
+            mid_b += c.place[i] * share;
             if (p.total > 0 && p.speed < fastest) fastest = p.speed, hardest = k;
         }
         touches_.push_back(t);
         if (fastest < -kBounceSpeed) meetings.push_back({b.at + b.axes * c.place[hardest - c.first], -fastest, c.a, c.b});
         // What presses on one side is held up by the other, so count half.
+        const float force = pressed * (1.0f / kStep);
+        const Vec3 mid_w = b.at + b.axes * mid_b;
         a.load += pressed * (0.5f / kStep);
         b.load += pressed * (0.5f / kStep);
+        const auto deposit_contact = [force](Body& p, Vec3 out_world, Vec3 lp) {
+            const Vec3 out = to_local(p.axes, out_world);
+            if (out.x < 0) p.face_load[0] += force * (-out.x); else p.face_load[3] += force * out.x;
+            if (out.y < 0) p.face_load[1] += force * (-out.y); else p.face_load[4] += force * out.y;
+            if (out.z < 0) p.face_load[2] += force * (-out.z); else p.face_load[5] += force * out.z;
+            const int long_axis = (p.half.x >= p.half.y && p.half.x >= p.half.z) ? 0
+                                : (p.half.y >= p.half.z) ? 1 : 2;
+            if (force > p.peak_force) {
+                p.peak_force = force;
+                const float coord = long_axis == 0 ? lp.x : long_axis == 1 ? lp.y : lp.z;
+                const float half = long_axis == 0 ? p.half.x : long_axis == 1 ? p.half.y : p.half.z;
+                p.peak_along = std::clamp(coord / most(half, 1e-4f), -0.6f, 0.6f);
+            }
+        };
+        if (c.a > 0) deposit_contact(a, c.normal, to_local(a.axes, mid_w - a.at));
+        deposit_contact(b, -c.normal, mid_b);
         for (const std::size_t i : {c.a, c.b}) {
             if (!bodies[i].ball) continue;
             Vec3& w = motion[i].w;
@@ -299,7 +324,16 @@ void World::check_joints() {
         j.push = r.push;
         j.twist = r.twist;
         j.stop = r.stop;
-        const float pull = length(r.push) * kPerSub / (j.limp ? j.force * kLimpForce : j.force), bend = j.limp ? 0 : length(r.twist) * kPerSub / j.torque;
+        const Body& b = bodies[j.b];
+        const Vec3 f = r.push * kPerSub;
+        const Vec3 n = b.axes * j.normal_b;
+        const float f_n = dot(f, n);
+        const float compression = most(f_n, 0.0f);
+        const float tension = most(-f_n, 0.0f);
+        const float shear = length(f - n * f_n);
+        const float force_limit = j.limp ? j.force * kLimpForce : j.force;
+        const float pull = most(most(tension / force_limit, shear / (force_limit * 0.85f)), compression / (force_limit * 1.25f));
+        const float bend = j.limp ? 0.0f : length(r.twist) * kPerSub / j.torque;
         float part = most(pull, bend);
         if (held_) {
             part = least(part, 1);
@@ -307,7 +341,6 @@ void World::check_joints() {
             if (j.figure >= 0 && !j.limp) {
                 limp.push_back(j.figure);
             } else {
-                const Body& b = bodies[j.b];
                 snapped_at = b.at + b.axes * j.at_b;
                 snapped++;
                 broken++;
@@ -316,8 +349,20 @@ void World::check_joints() {
                 continue;
             }
         }
-        bodies[j.a].strain = most(bodies[j.a].strain, part);
-        bodies[j.b].strain = most(bodies[j.b].strain, part);
+        const auto deposit_strain = [part](Body& p, Vec3 at) {
+            const float ux = std::clamp(at.x / most(p.half.x, 1e-4f), -1.0f, 1.0f);
+            const float uy = std::clamp(at.y / most(p.half.y, 1e-4f), -1.0f, 1.0f);
+            const float uz = std::clamp(at.z / most(p.half.z, 1e-4f), -1.0f, 1.0f);
+            p.face_strain[0] = most(p.face_strain[0], part * most(-ux, 0.0f));
+            p.face_strain[1] = most(p.face_strain[1], part * most(-uy, 0.0f));
+            p.face_strain[2] = most(p.face_strain[2], part * most(-uz, 0.0f));
+            p.face_strain[3] = most(p.face_strain[3], part * most(ux, 0.0f));
+            p.face_strain[4] = most(p.face_strain[4], part * most(uy, 0.0f));
+            p.face_strain[5] = most(p.face_strain[5], part * most(uz, 0.0f));
+            p.strain = most(p.strain, part);
+        };
+        if (j.a > 0) deposit_strain(bodies[j.a], j.at_a);
+        deposit_strain(bodies[j.b], j.at_b);
     }
     if (lost) {
         std::erase_if(joints_, [](const Joint& j) { return j.force == 0; });

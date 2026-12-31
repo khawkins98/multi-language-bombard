@@ -111,11 +111,14 @@ EXPORT(phys_snapped) int phys_snapped(std::uint64_t h) {
 
 EXPORT(phys_crushed) int phys_crushed(std::uint64_t h) {
     Physics& p = at(h);
-    for (std::size_t i = 1; !p.world.held() && i < p.world.bodies.size() && p.out.size() < kMaxReports; i++) {
+    for (std::size_t i = 1; !p.world.held() && i < p.world.bodies.size() && p.out.size() < kMaxReports * 2; i++) {
         const Body& b = p.world.bodies[i];
-        if (b.live && b.awake && b.strength > 0 && b.load > b.strength) p.out.push_back(slot(i));
+        if (b.live && b.awake && b.strength > 0 && b.load > b.strength) {
+            p.out.push_back(slot(i));
+            p.out.push_back(b.peak_along);
+        }
     }
-    return p.send(static_cast<int>(p.out.size()));
+    return p.send(static_cast<int>(p.out.size() / 2));
 }
 
 EXPORT(phys_poses) int phys_poses(std::uint64_t h) {
@@ -129,7 +132,13 @@ EXPORT(phys_poses) int phys_poses(std::uint64_t h) {
 
 EXPORT(phys_stress) int phys_stress(std::uint64_t h) {
     Physics& p = at(h);
-    for (const Body& b : p.world.bodies | std::views::drop(1)) p.out.push_back(!b.live ? 0 : most(b.strength > 0 ? b.load / b.strength : 0, b.strain));
+    for (const Body& b : p.world.bodies | std::views::drop(1)) {
+        if (!b.live) {
+            for (int k = 0; k < 6; k++) p.out.push_back(0.0f);
+        } else {
+            for (int k = 0; k < 6; k++) p.out.push_back(most(b.strength > 0 ? b.face_load[k] / b.strength : 0.0f, b.face_strain[k]));
+        }
+    }
     return p.send(static_cast<int>(p.world.bodies.size()) - 1);
 }
 

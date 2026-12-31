@@ -7,7 +7,7 @@
 #include <vector>
 
 constexpr float kStep = 1.0f / 60.0f;
-constexpr int kSubsteps = 4;
+constexpr int kSubsteps = 6;
 constexpr float kSub = kStep / kSubsteps;
 constexpr float kPerSub = 1.0f / kSub;
 // Things this close already count as touching, so that contacts do not flicker.
@@ -24,6 +24,9 @@ struct Body {
     float still = 0;  // For how long, in seconds.
     std::size_t island = 0;  // Parts that sleep together share one.
     float load = 0, strain = 0;
+    float face_load[6]{};
+    float face_strain[6]{};
+    float peak_force = 0, peak_along = 0;
     // Worked out from the pose whenever it changes.
     Axes axes{};
     Vec3 low{}, high{};
@@ -65,6 +68,7 @@ struct Touch {
 struct Joint {
     std::size_t a, b;
     Vec3 at_a, at_b;
+    Vec3 normal_b{};
     Quat rest;  // b's turn as seen from a, when built.
     float force, torque, turn;
     float bend;  // How far a limp limb can bend, as twice the sine of half the angle.

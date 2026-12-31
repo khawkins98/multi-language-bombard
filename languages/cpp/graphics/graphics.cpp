@@ -51,7 +51,8 @@ IMPORT(gl_draw_arrays_instanced) void gl_draw_arrays_instanced(int mode, int fir
 namespace {
 
 constexpr int kShadowSize = 2048;
-constexpr int kThing = 14;
+constexpr int kThing = 19;
+constexpr int kInst = 20;
 constexpr int kCubeCorners = 36;
 constexpr int kRings = 12;
 constexpr int kSides = 18;
@@ -100,14 +101,6 @@ constexpr std::array<std::array<float, 3>, 9> kTints = {{
     {1.25f, 1.0f, 0.35f},
     {1.0f, 1.0f, 1.0f},
     {0.8f, 0.9f, 1.1f},
-}};
-
-constexpr std::array<std::array<float, 3>, 5> kHeat = {{
-    {0.16f, 0.28f, 0.62f},
-    {0.45f, 0.68f, 0.82f},
-    {0.98f, 0.9f, 0.6f},
-    {0.96f, 0.55f, 0.25f},
-    {0.78f, 0.1f, 0.12f},
 }};
 
 Mat4 times(const Mat4& a, const Mat4& b) {
@@ -259,7 +252,7 @@ struct Graphics {
         gl_vertex_attrib_pointer(0, 3, kFloat, 0, 24, 0);
         gl_enable_vertex_attrib_array(1);
         gl_vertex_attrib_pointer(1, 3, kFloat, 0, 24, 12);
-        for (int slot = 2; slot <= 5; ++slot) {
+        for (int slot = 2; slot <= 7; ++slot) {
             gl_enable_vertex_attrib_array(slot);
             gl_vertex_attrib_divisor(slot, 1);
         }
@@ -267,12 +260,14 @@ struct Graphics {
 
     void draw(int first, int count, int from, int n) const {
         if (n == 0) return;
-        constexpr int kStride = kThing * 4;
+        constexpr int kStride = kInst * 4;
         const int start = from * kStride;
         gl_vertex_attrib_pointer(2, 3, kFloat, 0, kStride, start);
         gl_vertex_attrib_pointer(3, 4, kFloat, 0, kStride, start + 12);
         gl_vertex_attrib_pointer(4, 3, kFloat, 0, kStride, start + 28);
         gl_vertex_attrib_pointer(5, 4, kFloat, 0, kStride, start + 40);
+        gl_vertex_attrib_pointer(6, 3, kFloat, 0, kStride, start + 56);
+        gl_vertex_attrib_pointer(7, 3, kFloat, 0, kStride, start + 68);
         gl_draw_arrays_instanced(kTriangles, first, count, n);
     }
 
@@ -280,19 +275,14 @@ struct Graphics {
         for (std::size_t i = 0; i < 10; ++i) { list[to + i] = in[from + i]; }
         const float shade = in[from + 10];
         const int kind = static_cast<int>(in[from + 12]);
-        const float stress = in[from + 13];
-        if (stress >= 0.0f) {
-            const float t = std::sqrt(std::min(stress, 1.0f)) * 4.0f;
-            const int k = std::min(static_cast<int>(t), 3);
-            const float f = t - static_cast<float>(k);
-            for (int c = 0; c < 3; ++c) { list[to + 10 + c] = kHeat[k][c] + (kHeat[k + 1][c] - kHeat[k][c]) * f; }
-        } else if (kind == kLookShot) {
+        if (kind == kLookShot) {
             for (int c = 0; c < 3; ++c) { list[to + 10 + c] = shade * 0.15f + paint[c] * 0.85f; }
         } else {
             const auto& tint = kTints[(kind >= 0 && kind < 9) ? kind : 0];
             for (int c = 0; c < 3; ++c) { list[to + 10 + c] = tint[c] * shade; }
         }
         list[to + 13] = (kind == kLookGlass) ? kGlassAlpha : 1.0f;
+        for (std::size_t i = 0; i < 6; ++i) { list[to + 14 + i] = in[from + 13 + i]; }
     }
 
     void frame(int count, int width, int height) {
@@ -338,12 +328,12 @@ struct Graphics {
         std::sort(glass.begin(), glass.end(), [](Glass a, Glass b) { return a.dist != b.dist ? a.dist > b.dist : a.idx < b.idx; });
 
         const std::size_t total = groups[0].size() + groups[1].size() + groups[2].size() + groups[3].size() + glass.size();
-        if (list.size() < total * kThing) { list.resize(total * kThing * 2); }
+        if (list.size() < total * kInst) { list.resize(total * kInst * 2); }
         std::size_t to = 0;
         for (const auto& g : groups) {
-            for (int i : g) { put((to++) * kThing, 12 + static_cast<std::size_t>(i) * kThing, paint); }
+            for (int i : g) { put((to++) * kInst, 12 + static_cast<std::size_t>(i) * kThing, paint); }
         }
-        for (const auto& g : glass) { put((to++) * kThing, 12 + static_cast<std::size_t>(g.idx) * kThing, paint); }
+        for (const auto& g : glass) { put((to++) * kInst, 12 + static_cast<std::size_t>(g.idx) * kThing, paint); }
 
         const int hidden_boxes = static_cast<int>(groups[0].size());
         const int boxes = static_cast<int>(groups[1].size());
@@ -355,9 +345,9 @@ struct Graphics {
 
         gl_bind_vertex_array(vao);
         gl_bind_buffer(kArrayBuffer, instances);
-        room = std::max(room, total * kThing * 4);
+        room = std::max(room, total * kInst * 4);
         gl_buffer_alloc(kArrayBuffer, room, kDynamicDraw);
-        if (total > 0) { gl_buffer_sub_data(kArrayBuffer, 0, list.data(), total * kThing); }
+        if (total > 0) { gl_buffer_sub_data(kArrayBuffer, 0, list.data(), total * kInst); }
 
         gl_active_texture(kTexture0);
         gl_bind_texture(kTexture2d, 0);

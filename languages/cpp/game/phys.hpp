@@ -25,6 +25,18 @@ struct Knock {
 };
 static_assert(sizeof(Knock) == 6 * sizeof(float));
 
+// A crushed part and where along its longest local axis to split it.
+struct Crushed {
+    float slot, along;
+};
+static_assert(sizeof(Crushed) == 2 * sizeof(float));
+
+// Local surface stress on the -X, -Y, -Z and +X, +Y, +Z faces.
+struct Stress {
+    Vec3 neg, pos;
+};
+static_assert(sizeof(Stress) == 6 * sizeof(float));
+
 extern "C" {
 void phys_reset();
 void phys_hold(int on);
@@ -38,9 +50,9 @@ void phys_blast(float x, float y, float z, float radius, float impulse);
 int phys_hits(Hit* out, std::size_t count);
 int phys_knocks(Knock* out, std::size_t count);
 int phys_snapped(Vec3* out);
-int phys_crushed(float* out, std::size_t count);
+int phys_crushed(Crushed* out, std::size_t count);
 void phys_poses(Pose* out, std::size_t count);
-void phys_stress(float* out, std::size_t count);
+void phys_stress(Stress* out, std::size_t count);
 int phys_ray(float ax, float ay, float az, float bx, float by, float bz, Vec3* out);
 int phys_awake();
 int phys_broken();
