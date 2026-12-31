@@ -19,6 +19,9 @@ priv const UP: i32 = 16
 priv const CELLS: u64 = 16384
 
 @derive(Copy)
+pub struct Aabb { low: Vec3 = Vec3 {}, high: Vec3 = Vec3 {} }
+
+@derive(Copy)
 pub struct Body {
     at: Vec3 = Vec3 {},
     turn: Quat = Quat {},
@@ -45,8 +48,6 @@ pub struct Body {
     joint_damage: f32 = 0.0,
     fatigue: f32 = 0.0,
     axes: Axes = Axes {},
-    low: Vec3 = Vec3 {},
-    high: Vec3 = Vec3 {},
 }
 
 @derive(Copy)
@@ -157,17 +158,58 @@ pub struct JointRow {
     stop: f32 = 0.0,
 }
 
+@inline(always)
 priv fn cell(v: f32) -> i32 { (v * CELLS_PER_METRE).floor().to_i32() }
 
+@inline(always)
 priv fn cell_index(x: i32, y: i32, z: i32) -> u64 {
     ((x & (ACROSS - 1)) + (z & (ACROSS - 1)) * ACROSS + (y & (UP - 1)) * (ACROSS * ACROSS)).to_u64()
 }
 
-priv fn near(a: Body, b: Body) -> bool {
+@inline(always)
+priv fn near_aabb(a: Aabb, b: Aabb) -> bool {
     a.low.x <= b.high.x && b.low.x <= a.high.x && a.low.y <= b.high.y && b.low.y <= a.high.y && a.low.z <= b.high.z && b.low.z <= a.high.z
 }
 
-priv fn run_up(mut counts: Vec<u32>) -> u64 {
+@inline(always)
+pub fn reset_fill_u32(mut v: Vec<u32>, len: u64, val: u32) {
+    if v.len() > len { v.truncate(len) }
+    let sl = v.view_of_mut()
+    for i in 0u64..sl.len() { sl[i] = val }
+    while v.len() < len { v.push(val) }
+}
+
+@inline(always)
+pub fn resize_u32(mut v: Vec<u32>, len: u64) {
+    if v.len() > len { v.truncate(len) }
+    while v.len() < len { v.push(0u32) }
+}
+
+@inline(always)
+pub fn reset_fill_i32(mut v: Vec<i32>, len: u64, val: i32) {
+    if v.len() > len { v.truncate(len) }
+    let sl = v.view_of_mut()
+    for i in 0u64..sl.len() { sl[i] = val }
+    while v.len() < len { v.push(val) }
+}
+
+@inline(always)
+pub fn reset_fill_u64(mut v: Vec<u64>, len: u64, val: u64) {
+    if v.len() > len { v.truncate(len) }
+    let sl = v.view_of_mut()
+    for i in 0u64..sl.len() { sl[i] = val }
+    while v.len() < len { v.push(val) }
+}
+
+@inline(always)
+pub fn reset_fill_shift(mut v: Vec<Shift>, len: u64) {
+    if v.len() > len { v.truncate(len) }
+    let sl = v.view_of_mut()
+    for i in 0u64..sl.len() { sl[i] = Shift {} }
+    while v.len() < len { v.push(Shift {}) }
+}
+
+priv fn run_up(mut counts: [u32]) -> u64 {
     let total: u32 = 0
     for i in 0u64..counts.len() {
         total += counts[i]
@@ -184,14 +226,17 @@ pub struct BeamLoad {
     m2: [f32; 8] = [0.0; 8],
 }
 
+@inline(always)
 pub fn body_long_axis(b: Body) -> u64 {
     if b.half.x >= b.half.y && b.half.x >= b.half.z { 0 } else if b.half.y >= b.half.z { 1 } else { 2 }
 }
 
+@inline(always)
 pub fn vec_comp(v: Vec3, i: u64) -> f32 {
     if i == 0 { v.x } else if i == 1 { v.y } else { v.z }
 }
 
+@inline(always)
 pub fn is_beam(b: Body) -> bool {
     if !b.live || b.ball || b.strength <= 0.0 { return false }
     let axis = body_long_axis(b)
@@ -218,6 +263,7 @@ pub fn compute_joint_arms(a: Body, b: Body, a_is_ground: bool, normal_b: Vec3) -
 
 pub struct World {
     bodies: Vec<Body> = []
+    aabb: Vec<Aabb> = []
     motion: Vec<Motion> = []
     beam_loads: Vec<BeamLoad> = []
     meetings: Vec<Meeting> = []
@@ -228,6 +274,7 @@ pub struct World {
     joints: Vec<Joint> = []
     touches: Vec<Touch> = []
     resting: Vec<Touch> = []
+    kept_touches: Vec<Touch> = []
     first_touch: Vec<i32> = []
     next_touch: Vec<i32> = []
     cells: Vec<u32> = []
@@ -240,6 +287,8 @@ pub struct World {
     rank: Vec<u64> = []
     seen: Vec<u64> = []
     parent: Vec<u64> = []
+    limp: Vec<i32> = []
+    cand: Vec<u64> = []
     mass: Vec<Mass> = []
     shift: Vec<Shift> = []
     contacts: Vec<ContactRow> = []
@@ -250,6 +299,7 @@ pub struct World {
 pub fn World.reset(mut w: World) {
     w = World {}
     w.bodies.push(Body { awake: false, friction: 0.6, axes: axes_of(Quat {}) })
+    w.aabb.push(Aabb {})
     w.motion.push(Motion {})
     w.beam_loads.push(BeamLoad {})
     w.mass.push(Mass {})
@@ -257,24 +307,30 @@ pub fn World.reset(mut w: World) {
 
 pub fn World.is_live(w: World, i: u64) -> bool { i < w.bodies.len() && w.bodies[i].live }
 
-pub fn World.refresh(mut w: World, i: u64) {
-    let b = w.bodies[i]
-    b.axes = axes_of(b.turn)
-    w.mass[i] = Mass { per_mass: b.per_mass, per_inertia: turned(b.axes, b.per_inertia) }
+@inline(always)
+pub fn refresh_slices(mut bodies: [Body], mut aabb: [Aabb], mut mass: [Mass], motion: [Motion], i: u64) {
+    let b = bodies[i]
+    let axes = axes_of(b.turn)
+    bodies[i].axes = axes
+    mass[i] = Mass { per_mass: b.per_mass, per_inertia: turned(axes, b.per_inertia) }
     let around = if b.ball {
         b.half
     } else {
-        abs_v(b.axes.x).times(b.half.x).plus(abs_v(b.axes.y).times(b.half.y)).plus(abs_v(b.axes.z).times(b.half.z))
+        abs_v(axes.x).times(b.half.x).plus(abs_v(axes.y).times(b.half.y)).plus(abs_v(axes.z).times(b.half.z))
     }
     let margin = v3(MARGIN, MARGIN, MARGIN)
-    b.low = b.at.minus(around).minus(margin)
-    b.high = b.at.plus(around).plus(margin)
+    let low = b.at.minus(around).minus(margin)
+    let high = b.at.plus(around).plus(margin)
     if b.ball {
-        let path = w.motion[i].v.times(STEP)
-        b.low = b.low.plus(v3(least(path.x, 0.0), least(path.y, 0.0), least(path.z, 0.0)))
-        b.high = b.high.plus(v3(most(path.x, 0.0), most(path.y, 0.0), most(path.z, 0.0)))
+        let path = motion[i].v.times(STEP)
+        low = low.plus(v3(least(path.x, 0.0), least(path.y, 0.0), least(path.z, 0.0)))
+        high = high.plus(v3(most(path.x, 0.0), most(path.y, 0.0), most(path.z, 0.0)))
     }
-    w.bodies[i] = b
+    aabb[i] = Aabb { low, high }
+}
+
+pub fn World.refresh(mut w: World, i: u64) {
+    refresh_slices(mut w.bodies.view_of_mut(), mut w.aabb.view_of_mut(), mut w.mass.view_of_mut(), w.motion.view_of(), i)
 }
 
 pub fn World.add(mut w: World, move b: Body, density: f32, velocity: Vec3) -> i32 {
@@ -294,6 +350,7 @@ pub fn World.add(mut w: World, move b: Body, density: f32, velocity: Vec3) -> i3
     }
     b.per_mass = 1.0 / b.mass
     w.bodies.push(b)
+    w.aabb.push(Aabb {})
     w.motion.push(Motion { v: velocity })
     w.beam_loads.push(BeamLoad {})
     w.mass.push(Mass {})
@@ -440,31 +497,59 @@ pub fn World.step(mut w: World) {
 pub fn World.build_grid(mut w: World) {
     if w.grid_fresh { return }
     w.grid_fresh = true
-    w.cells = Vec.filled(CELLS + 1, 0u32)
-    for i in 1u64..w.bodies.len() {
-        let b = w.bodies[i]
-        if !b.live { continue }
-        for y in cell(b.low.y)..=cell(b.high.y) {
-            for z in cell(b.low.z)..=cell(b.high.z) {
-                for x in cell(b.low.x)..=cell(b.high.x) {
-                    w.cells[cell_index(x, y, z)] += 1
+    reset_fill_u32(mut w.cells, CELLS + 1, 0u32)
+    let total: u64 = 0
+    {
+        let bodies = w.bodies.view_of()
+        let aabb = w.aabb.view_of()
+        let cells = w.cells.view_of_mut()
+        for i in 1u64..bodies.len() {
+            if !bodies[i].live { continue }
+            let ab = aabb[i]
+            let y0 = cell(ab.low.y)
+            let y1 = cell(ab.high.y)
+            let z0 = cell(ab.low.z)
+            let z1 = cell(ab.high.z)
+            let x0 = cell(ab.low.x)
+            let x1 = cell(ab.high.x)
+            for y in y0..=y1 {
+                let y_off = (y & (UP - 1)) * (ACROSS * ACROSS)
+                for z in z0..=z1 {
+                    let yz_off = y_off + (z & (ACROSS - 1)) * ACROSS
+                    for x in x0..=x1 {
+                        cells[((x & (ACROSS - 1)) + yz_off).to_u64()] += 1
+                    }
                 }
             }
         }
+        total = run_up(mut cells)
     }
-    let total = run_up(mut w.cells)
-    w.cell_parts = Vec.filled(total, 0u32)
-    let i = w.bodies.len()
+    resize_u32(mut w.cell_parts, total)
+    let bodies = w.bodies.view_of()
+    let aabb = w.aabb.view_of()
+    let cells = w.cells.view_of_mut()
+    let cell_parts = w.cell_parts.view_of_mut()
+    let i = bodies.len()
     while i > 1 {
         i -= 1
-        let b = w.bodies[i]
-        if !b.live { continue }
-        for y in cell(b.low.y)..=cell(b.high.y) {
-            for z in cell(b.low.z)..=cell(b.high.z) {
-                for x in cell(b.low.x)..=cell(b.high.x) {
-                    let c = cell_index(x, y, z)
-                    w.cells[c] -= 1
-                    w.cell_parts[w.cells[c].to_u64()] = i.to_u32()
+        if !bodies[i].live { continue }
+        let ab = aabb[i]
+        let y0 = cell(ab.low.y)
+        let y1 = cell(ab.high.y)
+        let z0 = cell(ab.low.z)
+        let z1 = cell(ab.high.z)
+        let x0 = cell(ab.low.x)
+        let x1 = cell(ab.high.x)
+        let i32_id = i.to_u32()
+        for y in y0..=y1 {
+            let y_off = (y & (UP - 1)) * (ACROSS * ACROSS)
+            for z in z0..=z1 {
+                let yz_off = y_off + (z & (ACROSS - 1)) * ACROSS
+                for x in x0..=x1 {
+                    let c = ((x & (ACROSS - 1)) + yz_off).to_u64()
+                    let slot = cells[c] - 1
+                    cells[c] = slot
+                    cell_parts[slot.to_u64()] = i32_id
                 }
             }
         }
@@ -474,20 +559,32 @@ pub fn World.build_grid(mut w: World) {
 priv fn World.link_partners(mut w: World) {
     if w.links_fresh { return }
     w.links_fresh = true
-    w.links = Vec.filled(w.bodies.len() + 1, 0u32)
-    for i in 0u64..w.joints.len() {
-        let j = w.joints[i]
-        w.links[j.a] += 1
-        w.links[j.b] += 1
+    reset_fill_u32(mut w.links, w.bodies.len() + 1, 0u32)
+    let total: u64 = 0
+    {
+        let joints = w.joints.view_of()
+        let links = w.links.view_of_mut()
+        for i in 0u64..joints.len() {
+            let ja = joints[i].a
+            let jb = joints[i].b
+            links[ja] += 1
+            links[jb] += 1
+        }
+        total = run_up(mut links)
     }
-    let total = run_up(mut w.links)
-    w.link_parts = Vec.filled(total, 0u32)
-    for i in 0u64..w.joints.len() {
-        let j = w.joints[i]
-        w.links[j.a] -= 1
-        w.link_parts[w.links[j.a].to_u64()] = j.b.to_u32()
-        w.links[j.b] -= 1
-        w.link_parts[w.links[j.b].to_u64()] = j.a.to_u32()
+    resize_u32(mut w.link_parts, total)
+    let joints = w.joints.view_of()
+    let links = w.links.view_of_mut()
+    let link_parts = w.link_parts.view_of_mut()
+    for i in 0u64..joints.len() {
+        let ja = joints[i].a
+        let jb = joints[i].b
+        let sa = links[ja] - 1
+        links[ja] = sa
+        link_parts[sa.to_u64()] = jb.to_u32()
+        let sb = links[jb] - 1
+        links[jb] = sb
+        link_parts[sb.to_u64()] = ja.to_u32()
     }
 }
 
@@ -496,18 +593,30 @@ priv fn World.find_contacts(mut w: World) {
     w.link_partners()
     w.contacts.clear()
     w.points.clear()
-    w.rank = Vec.filled(w.bodies.len(), 0u64)
-    for k in 0u64..w.awake_list.len() {
-        w.rank[w.awake_list[k]] = k
+    let n = w.bodies.len()
+    reset_fill_u64(mut w.rank, n, std.u64.MAX)
+    {
+        let awake = w.awake_list.view_of()
+        let rank = w.rank.view_of_mut()
+        for k in 0u64..awake.len() {
+            rank[awake[k]] = k
+        }
     }
-    w.first_touch = Vec.filled(w.bodies.len(), -1i32)
+    reset_fill_i32(mut w.first_touch, n, -1i32)
     w.next_touch.clear()
-    for idx in 0u64..w.touches.len() {
-        let b = w.touches[idx].b
-        w.next_touch.push(w.first_touch[b])
-        w.first_touch[b] = w.next_touch.len().to_i32() - 1
+    let nt = w.touches.len()
+    while w.next_touch.len() < nt { w.next_touch.push(-1i32) }
+    {
+        let touches = w.touches.view_of()
+        let first_touch = w.first_touch.view_of_mut()
+        let next_touch = w.next_touch.view_of_mut()
+        for idx in 0u64..nt {
+            let b = touches[idx].b
+            next_touch[idx] = first_touch[b]
+            first_touch[b] = idx.to_i32()
+        }
     }
-    w.seen = Vec.filled(w.bodies.len(), std.u64.MAX)
+    reset_fill_u64(mut w.seen, n, std.u64.MAX)
     let k = 0u64
     while k < w.awake_list.len() {
         w.meet_neighbours(k)
@@ -515,49 +624,78 @@ priv fn World.find_contacts(mut w: World) {
     }
 }
 
-priv fn World.find_touch(w: World, a: u64, b: u64) -> Option<Touch> {
+@inline(always)
+priv fn World.find_touch(w: World, a: u64, b: u64) -> i32 {
     let t = w.first_touch[b]
     while t >= 0 {
-        let touch = w.touches[t.to_u64()]
-        if touch.a == a { return .Some(touch) }
-        t = w.next_touch[t.to_u64()]
+        let tu = t.to_u64()
+        if w.touches[tu].a == a { return t }
+        t = w.next_touch[tu]
     }
-    .None
+    -1
 }
 
 priv fn World.meet_neighbours(mut w: World, rank: u64) {
     let i = w.awake_list[rank]
-    w.seen[i] = rank
-    for k in w.links[i].to_u64()..w.links[i + 1].to_u64() {
-        w.seen[w.link_parts[k].to_u64()] = rank
+    {
+        let seen = w.seen.view_of_mut()
+        let links = w.links.view_of()
+        let link_parts = w.link_parts.view_of()
+        seen[i] = rank
+        for k in links[i].to_u64()..links[i + 1].to_u64() {
+            seen[link_parts[k].to_u64()] = rank
+        }
     }
+    let ai = w.aabb[i]
+    let bi = w.bodies[i]
+    let vi = w.motion[i].v
     let found = Manifold {}
-    if w.seen[0] != rank && collide_ground(w.bodies[i], w.motion[i].v, mut found) {
+    if w.seen[0] != rank && collide_ground(bi, vi, ai.low.y, mut found) {
         let old = w.find_touch(0, i)
         w.touch(0, i, old, found)
     }
-    let bi = w.bodies[i]
-    for y in cell(bi.low.y)..=cell(bi.high.y) {
-        for z in cell(bi.low.z)..=cell(bi.high.z) {
-            for x in cell(bi.low.x)..=cell(bi.high.x) {
-                let c = cell_index(x, y, z)
-                for k in w.cells[c].to_u64()..w.cells[c + 1].to_u64() {
-                    let j = w.cell_parts[k].to_u64()
-                    if w.seen[j] == rank { continue }
-                    w.seen[j] = rank
-                    let bj = w.bodies[j]
-                    if (bj.awake && w.rank[j] < rank) || !near(bi, bj) { continue }
-                    let a = if i < j { i } else { j }
-                    let b = if i < j { j } else { i }
-                    let old = w.find_touch(a, b)
-                    let hint = match old { .Some(t) => t.axis, .None => -1 }
-                    let approach = w.motion[b].v.minus(w.motion[a].v).times(STEP)
-                    if !collide(w.bodies[a], w.bodies[b], approach, hint, mut found) { continue }
-                    w.wake(j)
-                    w.touch(a, b, old, found)
+    let y0 = cell(ai.low.y)
+    let y1 = cell(ai.high.y)
+    let z0 = cell(ai.low.z)
+    let z1 = cell(ai.high.z)
+    let x0 = cell(ai.low.x)
+    let x1 = cell(ai.high.x)
+    w.cand.clear()
+    {
+        let seen = w.seen.view_of_mut()
+        let cells = w.cells.view_of()
+        let cell_parts = w.cell_parts.view_of()
+        let aabb = w.aabb.view_of()
+        let rank_sl = w.rank.view_of()
+        for y in y0..=y1 {
+            let y_off = (y & (UP - 1)) * (ACROSS * ACROSS)
+            for z in z0..=z1 {
+                let yz_off = y_off + (z & (ACROSS - 1)) * ACROSS
+                for x in x0..=x1 {
+                    let c = ((x & (ACROSS - 1)) + yz_off).to_u64()
+                    let k_start = cells[c].to_u64()
+                    let k_end = cells[c + 1].to_u64()
+                    for k in k_start..k_end {
+                        let j = cell_parts[k].to_u64()
+                        if seen[j] == rank { continue }
+                        seen[j] = rank
+                        if rank_sl[j] < rank || !near_aabb(ai, aabb[j]) { continue }
+                        w.cand.push(j)
+                    }
                 }
             }
         }
+    }
+    for ci in 0u64..w.cand.len() {
+        let j = w.cand[ci]
+        let a = if i < j { i } else { j }
+        let b = if i < j { j } else { i }
+        let old = w.find_touch(a, b)
+        let hint = if old >= 0 { w.touches[old.to_u64()].axis } else { -1 }
+        let approach = w.motion[b].v.minus(w.motion[a].v).times(STEP)
+        if !collide(w.bodies[a], w.bodies[b], approach, hint, mut found) { continue }
+        if w.rank[j] == std.u64.MAX { w.wake(j) }
+        w.touch(a, b, old, found)
     }
 }
 
@@ -593,7 +731,7 @@ pub fn World.ray(mut w: World, from: Vec3, to: Vec3) -> Option<Vec3> {
 pub fn World.wake(mut w: World, i: u64) {
     if w.bodies[i].awake || !w.bodies[i].live { return }
     let island = w.bodies[i].island
-    while w.rank.len() < w.bodies.len() { w.rank.push(0) }
+    while w.rank.len() < w.bodies.len() { w.rank.push(std.u64.MAX) }
     while w.first_touch.len() < w.bodies.len() { w.first_touch.push(-1) }
     for k in 1u64..w.bodies.len() {
         let b = w.bodies[k]
@@ -603,21 +741,22 @@ pub fn World.wake(mut w: World, i: u64) {
         w.rank[k] = w.awake_list.len()
         w.awake_list.push(k)
     }
-    let kept: Vec<Touch> = []
+    w.kept_touches.clear()
     for idx in 0u64..w.resting.len() {
         let t = w.resting[idx]
         if !w.bodies[t.b].awake {
-            kept.push(t)
+            w.kept_touches.push(t)
         } else {
             w.touches.push(t)
             w.next_touch.push(w.first_touch[t.b])
             w.first_touch[t.b] = w.next_touch.len().to_i32() - 1
         }
     }
-    w.resting = move kept
+    w.resting.clear()
+    for idx in 0u64..w.kept_touches.len() { w.resting.push(w.kept_touches[idx]) }
 }
 
-priv fn find_root(mut parent: Vec<u64>, start: u64) -> u64 {
+priv fn find_root(mut parent: [u64], start: u64) -> u64 {
     let i = start
     while parent[i] != i {
         let p = parent[i]
@@ -627,7 +766,7 @@ priv fn find_root(mut parent: Vec<u64>, start: u64) -> u64 {
     i
 }
 
-priv fn unite(mut parent: Vec<u64>, a: u64, b: u64) {
+priv fn unite(mut parent: [u64], a: u64, b: u64) {
     if a == 0 { return }
     let ra = find_root(mut parent, a)
     let rb = find_root(mut parent, b)
@@ -638,40 +777,52 @@ priv fn unite(mut parent: Vec<u64>, a: u64, b: u64) {
 
 priv fn World.sleep(mut w: World) {
     let any = false
-    for idx in 0u64..w.awake_list.len() {
-        if w.bodies[w.awake_list[idx]].still >= STILL_TIME { any = true; break }
+    {
+        let awake = w.awake_list.view_of()
+        let bodies = w.bodies.view_of()
+        for idx in 0u64..awake.len() {
+            if bodies[awake[idx]].still >= STILL_TIME { any = true; break }
+        }
     }
     if !any { return }
-    w.parent = Vec.filled(w.bodies.len(), 0u64)
-    for idx in 0u64..w.awake_list.len() {
-        let i = w.awake_list[idx]
-        w.parent[i] = i
+    reset_fill_u64(mut w.parent, w.bodies.len(), 0u64)
+    {
+        let awake = w.awake_list.view_of()
+        let bodies = w.bodies.view_of_mut()
+        let motion = w.motion.view_of_mut()
+        let contacts = w.contacts.view_of()
+        let joints = w.joints.view_of()
+        let parent = w.parent.view_of_mut()
+        for idx in 0u64..awake.len() {
+            let i = awake[idx]
+            parent[i] = i
+        }
+        for idx in 0u64..contacts.len() {
+            unite(mut parent, contacts[idx].a, contacts[idx].b)
+        }
+        for idx in 0u64..joints.len() {
+            let j = joints[idx]
+            if bodies[j.b].awake { unite(mut parent, j.a, j.b) }
+        }
+        for idx in 0u64..awake.len() {
+            let i = awake[idx]
+            let r = find_root(mut parent, i)
+            bodies[r].still = least(bodies[r].still, bodies[i].still)
+        }
+        for idx in 0u64..awake.len() {
+            let i = awake[idx]
+            let r = find_root(mut parent, i)
+            if bodies[r].still < STILL_TIME { continue }
+            bodies[i].awake = false
+            bodies[i].island = r
+            motion[i] = Motion {}
+        }
     }
-    for idx in 0u64..w.contacts.len() {
-        let c = w.contacts[idx]
-        unite(mut w.parent, c.a, c.b)
-    }
-    for idx in 0u64..w.joints.len() {
-        let j = w.joints[idx]
-        if w.bodies[j.b].awake { unite(mut w.parent, j.a, j.b) }
-    }
-    for idx in 0u64..w.awake_list.len() {
-        let i = w.awake_list[idx]
-        let r = find_root(mut w.parent, i)
-        w.bodies[r].still = least(w.bodies[r].still, w.bodies[i].still)
-    }
-    for idx in 0u64..w.awake_list.len() {
-        let i = w.awake_list[idx]
-        let r = find_root(mut w.parent, i)
-        if w.bodies[r].still < STILL_TIME { continue }
-        w.bodies[i].awake = false
-        w.bodies[i].island = r
-        w.motion[i] = Motion {}
-    }
-    let kept: Vec<Touch> = []
+    w.kept_touches.clear()
     for idx in 0u64..w.touches.len() {
         let t = w.touches[idx]
-        if w.bodies[t.b].awake { kept.push(t) } else { w.resting.push(t) }
+        if w.bodies[t.b].awake { w.kept_touches.push(t) } else { w.resting.push(t) }
     }
-    w.touches = move kept
+    w.touches.clear()
+    for idx in 0u64..w.kept_touches.len() { w.touches.push(w.kept_touches[idx]) }
 }

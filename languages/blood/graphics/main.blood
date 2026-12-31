@@ -120,7 +120,7 @@ priv struct MainProgram {
 }
 
 @derive(Copy)
-priv struct Glass { idx: u64 = 0, dist: f32 = 0.0 }
+priv struct Glass { off: u64 = 0, dist: f32 = 0.0 }
 
 priv struct Graphics {
     sun: Vec3 = Vec3 {}
@@ -208,21 +208,22 @@ priv fn draw_batch(first: i32, count: i32, from: i32, n: i32) needs { Gl } {
     Gl.draw_arrays_instanced(TRIANGLES, first, count, n)
 }
 
-priv fn Graphics.put(mut g: Graphics, to: u64, from: u64, paint: [f32; 3]) {
-    for i in 0u64..10 { g.list[to + i] = g.input[from + i] }
-    let shade = g.input[from + 10]
-    let kind = g.input[from + 12].to_i32()
+@inline(always)
+priv fn put_inst(mut dst: [f32], to: u64, src: [f32], from: u64, paint: [f32; 3]) {
+    for i in 0u64..10 { dst[to + i] = src[from + i] }
+    let shade = src[from + 10]
+    let kind = src[from + 12].to_i32()
     if kind == LOOK_SHOT {
-        for c in 0u64..3 { g.list[to + 10 + c] = shade * 0.15 + paint[c] * 0.85 }
+        for c in 0u64..3 { dst[to + 10 + c] = shade * 0.15 + paint[c] * 0.85 }
     } else {
         let ti = if kind >= 0 && kind < 9 { kind.to_u64() } else { 0u64 }
-        for c in 0u64..3 { g.list[to + 10 + c] = TINTS[ti][c] * shade }
+        for c in 0u64..3 { dst[to + 10 + c] = TINTS[ti][c] * shade }
     }
-    g.list[to + 13] = if kind == LOOK_GLASS { GLASS_ALPHA } else { 1.0 }
-    for c in 0u64..3 { g.list[to + 14 + c] = g.input[from + 13 + c] }
-    g.list[to + 17] = g.input[from + 19]
-    for c in 0u64..3 { g.list[to + 18 + c] = g.input[from + 16 + c] }
-    g.list[to + 21] = g.input[from + 20]
+    dst[to + 13] = if kind == LOOK_GLASS { GLASS_ALPHA } else { 1.0 }
+    for c in 0u64..3 { dst[to + 14 + c] = src[from + 13 + c] }
+    dst[to + 17] = src[from + 19]
+    for c in 0u64..3 { dst[to + 18 + c] = src[from + 16 + c] }
+    dst[to + 21] = src[from + 20]
 }
 
 priv fn Graphics.frame(mut g: Graphics, count: i32, width: i32, height: i32) needs { GfxIo, Gl } {
@@ -231,10 +232,11 @@ priv fn Graphics.frame(mut g: Graphics, count: i32, width: i32, height: i32) nee
     while g.input.len() < need_in { g.input.push(0.0) }
     GfxIo.read_in(mut g.input[0..need_in])
 
-    let eye = v3(g.input[0], g.input[1], g.input[2])
-    let dir = v3(g.input[3], g.input[4], g.input[5])
-    let sky: [f32; 3] = [g.input[6], g.input[7], g.input[8]]
-    let paint: [f32; 3] = [g.input[9], g.input[10], g.input[11]]
+    let inp = g.input.view_of()
+    let eye = v3(inp[0], inp[1], inp[2])
+    let dir = v3(inp[3], inp[4], inp[5])
+    let sky: [f32; 3] = [inp[6], inp[7], inp[8]]
+    let paint: [f32; 3] = [inp[9], inp[10], inp[11]]
 
     let aspect = width.to_f32() / height.to_f32()
     let half_tan = least(most(0.62 / aspect, 0.42), 0.85)
@@ -247,14 +249,14 @@ priv fn Graphics.frame(mut g: Graphics, count: i32, width: i32, height: i32) nee
     g.g3.clear()
     g.glass.clear()
 
-    for i in 0u64..n {
-        let k = 12 + i * THING
-        let x = g.input[k]
-        let y = g.input[k + 1]
-        let z = g.input[k + 2]
-        let hx = g.input[k + 7]
-        let hy = g.input[k + 8]
-        let hz = g.input[k + 9]
+    let k: u64 = 12
+    for _ in 0u64..n {
+        let x = inp[k]
+        let y = inp[k + 1]
+        let z = inp[k + 2]
+        let hx = inp[k + 7]
+        let hy = inp[k + 8]
+        let hz = inp[k + 9]
         let reach = ((hx * hx + hy * hy) + hz * hz).sqrt()
         let seen = true
         for pi in 0u64..4 {
@@ -264,36 +266,46 @@ priv fn Graphics.frame(mut g: Graphics, count: i32, width: i32, height: i32) nee
                 break
             }
         }
-        let kind = g.input[k + 12].to_i32()
+        let kind = inp[k + 12].to_i32()
         if kind == LOOK_GLASS {
-            if !seen { continue }
-            let dx = x - eye.x
-            let dy = y - eye.y
-            let dz = z - eye.z
-            g.glass.push(Glass { idx: i, dist: (dx * dx + dy * dy) + dz * dz })
-        } else if g.input[k + 11] != 0.0 {
-            if seen { g.g3.push(i) } else { g.g2.push(i) }
+            if seen {
+                let dx = x - eye.x
+                let dy = y - eye.y
+                let dz = z - eye.z
+                g.glass.push(Glass { off: k, dist: (dx * dx + dy * dy) + dz * dz })
+            }
+        } else if inp[k + 11] != 0.0 {
+            if seen { g.g3.push(k) } else { g.g2.push(k) }
         } else {
-            if seen { g.g1.push(i) } else { g.g0.push(i) }
+            if seen { g.g1.push(k) } else { g.g0.push(k) }
         }
+        k += THING
     }
 
     g.glass.sort_by { (a: Glass, b: Glass) -> std.Ordering =>
         if a.dist > b.dist { .Less }
         else if a.dist < b.dist { .Greater }
-        else if a.idx < b.idx { .Less }
-        else if a.idx > b.idx { .Greater }
+        else if a.off < b.off { .Less }
+        else if a.off > b.off { .Greater }
         else { .Equal }
     }
 
     let total = g.g0.len() + g.g1.len() + g.g2.len() + g.g3.len() + g.glass.len()
     while g.list.len() < total * INST { g.list.push(0.0) }
     let to: u64 = 0
-    for j in 0u64..g.g0.len() { g.put(to * INST, 12 + g.g0[j] * THING, paint); to += 1 }
-    for j in 0u64..g.g1.len() { g.put(to * INST, 12 + g.g1[j] * THING, paint); to += 1 }
-    for j in 0u64..g.g2.len() { g.put(to * INST, 12 + g.g2[j] * THING, paint); to += 1 }
-    for j in 0u64..g.g3.len() { g.put(to * INST, 12 + g.g3[j] * THING, paint); to += 1 }
-    for j in 0u64..g.glass.len() { g.put(to * INST, 12 + g.glass[j].idx * THING, paint); to += 1 }
+    if total > 0 {
+        let out = g.list.slice_mut(0, total * INST)
+        let s0 = g.g0.view_of()
+        for j in 0u64..s0.len() { put_inst(mut out, to, inp, s0[j], paint); to += INST }
+        let s1 = g.g1.view_of()
+        for j in 0u64..s1.len() { put_inst(mut out, to, inp, s1[j], paint); to += INST }
+        let s2 = g.g2.view_of()
+        for j in 0u64..s2.len() { put_inst(mut out, to, inp, s2[j], paint); to += INST }
+        let s3 = g.g3.view_of()
+        for j in 0u64..s3.len() { put_inst(mut out, to, inp, s3[j], paint); to += INST }
+        let sg = g.glass.view_of()
+        for j in 0u64..sg.len() { put_inst(mut out, to, inp, sg[j].off, paint); to += INST }
+    }
 
     let hidden_boxes = g.g0.len().to_i32()
     let boxes = g.g1.len().to_i32()

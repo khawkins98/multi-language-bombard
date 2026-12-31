@@ -40,15 +40,20 @@ pub fn DrawingList.draw(mut l: DrawingList, g: Game, show_stress: bool) needs { 
     l.things.clear()
     l.things.push(Thing { at: v3(0.0, -1.0, 0.0), half: v3(150.0, 1.0, 150.0), shade: 0.66, look: Look.Ground.number() })
     l.put_cannon(g)
-    l.stress = Vec.filled(g.parts.len(), Stress {})
+    l.stress.clear()
+    let need = g.parts.len()
+    while l.stress.len() < need { l.stress.push(Stress {}) }
     Phys.stress(mut l.stress)
     let no_stress = Vec3 { x: NO_STRESS, y: NO_STRESS, z: NO_STRESS }
-    for i in 0..g.parts.len() {
-        let part = g.parts[i]
+    let parts = g.parts.view_of()
+    let poses = g.poses.view_of()
+    let stresses = l.stress.view_of()
+    for i in 0..parts.len() {
+        let part = parts[i]
         if !part.live { continue }
-        let pose = g.poses[i]
+        let pose = poses[i]
         let shape = if part.material is .Shot(_) { BALL } else { BOX }
-        let st = l.stress[i]
+        let st = stresses[i]
         l.things.push(Thing {
             at: pose.at,
             turn: pose.turn,
