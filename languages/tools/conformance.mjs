@@ -4,10 +4,33 @@ import { readFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { Worker, isMainThread, parentPort } from "node:worker_threads";
 import { createGraphics } from "../web/graphics.js";
-import { LEVELS, NAMES, PARTS, PHASE, SHOTS, loadGame, loadGraphics, loadPhysics } from "../web/load.js";
+import { LEVELS, NAMES, PARTS, PHASE, SHOTS, SOUNDS, THING, loadGame, loadGraphics, loadPhysics } from "../web/load.js";
 import { PLAYS } from "../web/plays.js";
 
 const MAX_SLOTS = 12000;
+const INST = 20;
+const GL_DEPTH_TEST = 0x0B71;
+const GL_CULL_FACE = 0x0B44;
+const GL_BLEND = 0x0BE2;
+const GL_POLYGON_OFFSET_FILL = 0x8037;
+const WASD_PLAY = {
+    name: "cottage, WASD movement and stress",
+    level: 0,
+    steps: 360,
+    moves: [
+        [20, 1, 0, 0.25, 0.02],
+        [40, 1, 1, 0, 0],
+        [60, 0, 1, 3.2, 0],
+        [80, -1, 1, -3.5, 0],
+        [100, 1, 0, 0.4, 0],
+        [120, 0, -1, -0.3, 0],
+    ],
+    shots: [
+        [160, 0, [-1.5, 1.3, 2]],
+        [230, 1, [1.5, 1.3, 2]],
+    ],
+};
+const ALL_PLAYS = [...PLAYS, WASD_PLAY];
 const files = {};
 const wasm = (name) => (files[name] ??= readFile(new URL(`../dist/${name}.wasm`, import.meta.url)).then((bytes) => WebAssembly.compile(bytes)));
 const newPhysics = async (choice) => loadPhysics(await wasm(`physics-${choice}`));
@@ -35,6 +58,7 @@ function fakeGl(onCall = () => {}, onFloat = () => {}, onStr = () => {}) {
     const id = (o) => (o ? o.id : 0);
     return {
         VERTEX_SHADER: 0x8B31, FRAGMENT_SHADER: 0x8B30, LINK_STATUS: 0x8B82,
+        DEPTH_TEST: GL_DEPTH_TEST, CULL_FACE: GL_CULL_FACE, BLEND: GL_BLEND, POLYGON_OFFSET_FILL: GL_POLYGON_OFFSET_FILL,
         createShader: (type) => ({ type }),
         shaderSource: (s, src) => { s.src = src; onStr(src); },
         compileShader: (s) => tag(1, s.type),
@@ -93,7 +117,7 @@ function shoot(game, shot, target) {
 
 // Plays one scripted game and keeps the hash after every step.
 async function trace({ game: language, physics, graphics, play: index }) {
-    const play = PLAYS[index], record = recorder();
+    const play = ALL_PLAYS[index], record = recorder();
     let screen = record.graphics;
     if (graphics) {
         const gl = fakeGl(record.add, record.floats, record.str);
@@ -103,6 +127,14 @@ async function trace({ game: language, physics, graphics, play: index }) {
     game.start(play.level);
     const hashes = [];
     for (let i = 0; i < play.steps; i++) {
+        if (play.moves) {
+            for (const [at, forward, right, dx, dy] of play.moves) {
+                if (at === i) {
+                    if (dx || dy) game.turn(dx, dy);
+                    game.move(forward, right);
+                }
+            }
+        }
         for (const [at, shot, target] of play.shots) if (at === i && !shoot(game, shot, target)) throw new Error(`could not fire at step ${i}`);
         step(game);
         game.draw({ width: i % 2 ? 1280 : 390, height: i % 2 ? 720 : 844, stress: i % 2 === 1, sky: [0.63, 0.75, 0.88], paint: [0.06, 0.28, 0.58] });
@@ -163,6 +195,102 @@ async function rules({ game: language }) {
     settle(game);
     const ring = (shot) => (game.pick(shot), step(game), `${game.read("ringY")} ${game.read("ringZ")}`);
     check(ring(0) !== ring(3) && [-1, SHOTS.length, 99].every((n) => ring(n) === ring(0)), "an unknown shot is an iron ball");
+
+    // WASD movement, yaw wrapping, clamping, game_start reset, game_read[15..19], and firing from a moved position.
+    let drawn = null, drawnCount = 0;
+    const capture = { frame: (things, count) => { drawn = Float32Array.from(things); drawnCount = count; } };
+    const sounds = [];
+    const mover = await newGame(language, "cpp", capture, (sound, energy, x, y, z) => sounds.push({ sound, energy, x, y, z }));
+    mover.start(0);
+    const near = (a, b, eps = 1e-4) => Math.abs(a - b) < eps;
+    check(
+        near(mover.read("eyeX"), 0) && near(mover.read("eyeY"), 2.5) && near(mover.read("eyeZ"), 30)
+        && near(mover.read("yaw"), 0) && near(mover.read("pitch"), 0.06) && mover.read("not-a-field") === 0,
+        "game_start initialises camera and game_read[15..19]",
+    );
+    mover.move(0, 0);
+    check(near(mover.read("eyeX"), 0) && near(mover.read("eyeZ"), 30), "game_move(0, 0) is a no-op");
+    mover.move(1, 0);
+    check(near(mover.read("eyeX"), 0) && near(mover.read("eyeY"), 2.5) && near(mover.read("eyeZ"), 29.8), "game_move moves forward during settling at 0.2 m/tick");
+    mover.move(0, 1);
+    check(near(mover.read("eyeX"), 0.2) && near(mover.read("eyeZ"), 29.8), "game_move strafes right at 0.2 m/tick");
+    const bx = mover.read("eyeX"), bz = mover.read("eyeZ");
+    mover.move(1, 1);
+    const dx = mover.read("eyeX") - bx, dz = mover.read("eyeZ") - bz;
+    const diag = 0.2 / Math.SQRT2;
+    check(near(dx, diag, 1e-5) && near(dz, -diag, 1e-5) && near(Math.hypot(dx, dz), 0.2, 1e-5), "game_move normalises diagonal input");
+    mover.turn(3.5, 2.0);
+    const wrappedPos = mover.read("yaw"), clampedPitchHi = mover.read("pitch");
+    mover.turn(-7.0, -5.0);
+    const wrappedNeg = mover.read("yaw"), clampedPitchLo = mover.read("pitch");
+    check(
+        wrappedPos >= -3.1415928 && wrappedPos <= 3.1415928 && wrappedPos < 0
+        && wrappedNeg >= -3.1415928 && wrappedNeg <= 3.1415928 && wrappedNeg > 0
+        && near(clampedPitchHi, 0.75) && near(clampedPitchLo, -0.08),
+        "game_turn wraps yaw into [-pi, pi] and clamps pitch",
+    );
+    mover.start(0);
+    for (let i = 0; i < 600; i++) mover.move(0, 1);
+    const maxX = mover.read("eyeX");
+    for (let i = 0; i < 900; i++) mover.move(0, -1);
+    const minX = mover.read("eyeX");
+    for (let i = 0; i < 600; i++) mover.move(1, 0);
+    const minZ = mover.read("eyeZ");
+    for (let i = 0; i < 900; i++) mover.move(-1, 0);
+    const maxZ = mover.read("eyeZ");
+    check(
+        near(maxX, 60) && near(minX, -60) && near(minZ, -60) && near(maxZ, 60) && near(mover.read("eyeY"), 2.5),
+        "game_move clamps eye X and Z to [-60, 60] and keeps eyeY at 2.5",
+    );
+    mover.start(0);
+    check(
+        near(mover.read("eyeX"), 0) && near(mover.read("eyeY"), 2.5) && near(mover.read("eyeZ"), 30)
+        && near(mover.read("yaw"), 0) && near(mover.read("pitch"), 0.06),
+        "game_start resets eye, yaw and pitch",
+    );
+
+    settle(mover);
+    for (let i = 0; i < 60; i++) mover.move(0, 1); // Move +12 m right to (12, 2.5, 30)
+    for (let i = 0; i < 40; i++) mover.move(1, 0); // Move +8 m forward to (12, 2.5, 22)
+    check(near(mover.read("eyeX"), 12) && near(mover.read("eyeZ"), 22), "moved cannon to (12, 2.5, 22)");
+    shoot(mover, 0, [12, 1.5, 0]);
+    step(mover, 1);
+    mover.draw({ stress: true });
+    const lastIdx = (drawnCount - 1) * THING;
+    const shotX = drawn[lastIdx], shotZ = drawn[lastIdx + 2], shotShape = drawn[lastIdx + 11], shotLook = drawn[lastIdx + 12];
+    const groundNeg = drawn.subarray(13, 19);
+    const firstPartStress = drawn.subarray(6 * THING + 13, 6 * THING + 19);
+    check(
+        drawn.length === drawnCount * THING && shotShape === 1 && shotLook === 7 && near(shotX, 12, 0.3) && shotZ < 20 && shotZ > 15,
+        "firing after WASD movement launches from the moved muzzle",
+    );
+    check(
+        groundNeg.every((v) => v === -1) && firstPartStress.every((v) => v >= 0),
+        "game_draw emits 19-float things with (-1..-1) on ground/cannon and 6-face stress on live parts",
+    );
+    mover.draw({ stress: false });
+    check(drawn.subarray(6 * THING + 13, 6 * THING + 19).every((v) => v === -1), "game_draw emits (-1..-1) on live parts when stress is off");
+
+    // Timber beam splitting and Sound::Snap on Footbridge boulder impact.
+    sounds.length = 0;
+    mover.start(1);
+    const bridgeParts = mover.read("parts");
+    settle(mover);
+    shoot(mover, SHOTS.indexOf("Boulder"), [-2, 2.5, -1]);
+    step(mover, 120);
+    const snaps = sounds.filter((s) => s.sound === SOUNDS.indexOf("snap"));
+    check(snaps.length > 0 && mover.read("parts") > bridgeParts + 1, "crushing a timber beam splits it into rubble children and plays Sound::Snap");
+
+    // Small manor bomb triggers glass shattering, masonry cracking/splitting and snap sounds.
+    sounds.length = 0;
+    mover.start(4);
+    settle(mover);
+    shoot(mover, SHOTS.indexOf("Bomb"), [2.4, 1.6, 2]);
+    step(mover, 200);
+    check(
+        mover.read("cracked") > 0 && sounds.some((s) => s.sound === SOUNDS.indexOf("glass")) && sounds.some((s) => s.sound === SOUNDS.indexOf("snap")),
+        "small manor bomb triggers glass shatter, masonry cracking/splitting and snap sounds",
+    );
     return results;
 }
 
@@ -262,46 +390,182 @@ async function world({ physics: choice }) {
     into(point);
     check(x.phys_ray(h, 3, 1, 10, 3, -1, -10) === 1 && Math.abs(point[1]) < 1e-3, "or at the ground");
     check(x.phys_ray(h, 3, 1, 10, 3, 1, -10) === 0, "or nowhere");
+
+    // 6-face interface stress: non-uniformity, sleeping retention, ground skip (j.a == 0), and dead zeros.
+    const readStress = (slots) => {
+        const buf = new Float32Array(slots * 6);
+        into(buf);
+        const count = x.phys_stress(h);
+        return { count, buf };
+    };
+    x.phys_reset(h);
+    const b0 = x.phys_box(h, 0, 0.5, 0, 0, 0, 0, 1, 0.5, 0.5, 0.5, 1000, 0.5, 20000);
+    const b1 = x.phys_box(h, 4, 0.5, 0, 0, 0, 0, 1, 0.5, 0.5, 0.5, 1000, 0.5, 20000);
+    x.phys_weld(h, -1, b1, 4, 0, 0, 20000, 20000, 0);
+    for (let i = 0; i < 10; i++) x.phys_step(h);
+    const awakeStress = readStress(2);
+    const s0Awake = Array.from(awakeStress.buf.subarray(0, 6));
+    const s1Awake = Array.from(awakeStress.buf.subarray(6, 12));
+    check(
+        awakeStress.count === 2 && s0Awake[1] > 0.4 && s0Awake[4] === 0 && s0Awake[0] < 1e-4 && s0Awake[3] < 1e-4
+        && s1Awake[1] > 0.35 && s1Awake[4] === 0,
+        "phys_stress reports 6 non-uniform face stresses and skips ground (j.a == 0)",
+    );
+    for (let i = 0; i < 120; i++) x.phys_step(h);
+    const asleepStress = readStress(2);
+    check(
+        x.phys_awake(h) === 0 && asleepStress.buf[1] > 0.1 && asleepStress.buf[7] > 0.1,
+        "sleeping bodies retain their 6-face stress values",
+    );
+    x.phys_remove(h, b0);
+    const deadStress = readStress(2);
+    check(
+        deadStress.buf.subarray(0, 6).every((v) => v === 0) && deadStress.buf[7] > 0.1,
+        "removed bodies emit six exact zeros in phys_stress",
+    );
+
+    // Asymmetric joint interface limits: tension (1.0 * force) breaks before compression (1.25 * force).
+    x.phys_reset(h);
+    // 1 m^3 box at density 1000 kg/m^3 -> weight 10,000 N. Weld force 9,000 N -> tension fails (10k > 9k), compression holds (10k < 11.25k).
+    const tensBox = x.phys_box(h, 0, 5, 0, 0, 0, 0, 1, 0.5, 0.5, 0.5, 1000, 0.5, 0);
+    x.phys_weld(h, -1, tensBox, 0, 5.5, 0, 9000, 50000, 0);
+    for (let i = 0; i < 60; i++) x.phys_step(h);
+    const tensionBroke = x.phys_broken(h) === 1;
+    x.phys_reset(h);
+    const compBox = x.phys_box(h, 0, 5, 0, 0, 0, 0, 1, 0.5, 0.5, 0.5, 1000, 0.5, 0);
+    x.phys_weld(h, -1, compBox, 0, 4.5, 0, 9000, 50000, 0);
+    for (let i = 0; i < 60; i++) x.phys_step(h);
+    const compressionHeld = x.phys_broken(h) === 0;
+    check(tensionBroke && compressionHeld, "joint interface breaks in tension at 1.0*force and holds in compression up to 1.25*force");
+
+    // phys_crushed 2-float (slot, split_along) on off-center impact along a beam's longest local axis.
+    x.phys_reset(h);
+    const beam = x.phys_box(h, 0, 1.0, 0, 0, 0, 0, 1, 2.0, 0.2, 0.2, 600, 0.5, 5000);
+    x.phys_weld(h, -1, beam, -1.9, 1.0, 0, 1e9, 1e9, 0);
+    x.phys_weld(h, -1, beam, 1.9, 1.0, 0, 1e9, 1e9, 0);
+    x.phys_ball(h, 1.0, 2.4, 0, 0, -25, 0, 0.35, 7000, 0);
+    let crushedSlot = -1, splitAlong = NaN;
+    const crushedBuf = new Float32Array(512);
+    for (let i = 0; i < 30 && crushedSlot < 0; i++) {
+        x.phys_step(h);
+        into(crushedBuf);
+        const n = x.phys_crushed(h);
+        for (let k = 0; k < n; k++) {
+            if (Math.round(crushedBuf[k * 2]) === beam) {
+                crushedSlot = beam;
+                splitAlong = crushedBuf[k * 2 + 1];
+                break;
+            }
+        }
+    }
+    check(
+        crushedSlot === beam && splitAlong >= 0.35 && splitAlong <= 0.6,
+        `phys_crushed reports 2-float (slot, split_along) along the longest axis (${Number.isFinite(splitAlong) ? splitAlong.toFixed(3) : "none"})`,
+    );
     return results;
 }
 
-/** What a graphics module must do: order passes, keep shadows behind the camera, sort panes back to front, and project points. */
+/** What a graphics module must do: order passes, keep shadows behind the camera, sort panes back to front, layout 20-float instances, and support multiple viewports. */
 async function drawing({ graphics: choice }) {
     const results = [], check = (ok, text) => results.push([ok, text]);
-    const draws = [];
-    let uploaded = new Float32Array(0), prog = null;
-    const programs = new Map();
-    const gl = fakeGl();
-    gl.createProgram = () => { const p = { id: programs.size + 1 }; programs.set(p.id, p); return p; };
-    gl.useProgram = (p) => { prog = p?.id ?? null; };
-    gl.bufferSubData = (_t, _off, data, srcOff = 0, len = data.length - srcOff) => { uploaded = Float32Array.from(data.subarray(srcOff, srcOff + len)); };
-    gl.drawArraysInstanced = (_m, first, _count, n) => draws.push({ prog, first, n });
-    const g = choice === "js" ? createGraphics(gl) : await loadGraphics(await wasm(`graphics-${choice}`), gl);
+    const makeTrackedGl = () => {
+        const draws = [], attribsEnabled = new Set(), divisors = new Map(), pointers = new Map();
+        const enabledCaps = new Set();
+        const state = { draws, attribsEnabled, divisors, pointers, enabledCaps, uploaded: new Float32Array(0), prog: null, fb: 0, depthMask: true, lastViewport: null };
+        const programs = new Map();
+        const gl = fakeGl();
+        gl.createProgram = () => { const p = { id: programs.size + 1 }; programs.set(p.id, p); return p; };
+        gl.useProgram = (p) => { state.prog = p?.id ?? null; };
+        gl.bufferSubData = (_t, _off, data, srcOff = 0, len = data.length - srcOff) => { state.uploaded = Float32Array.from(data.subarray(srcOff, srcOff + len)); };
+        gl.drawArraysInstanced = (_m, first, _count, n) => draws.push({ prog: state.prog, first, n });
+        gl.enableVertexAttribArray = (i) => attribsEnabled.add(i);
+        gl.vertexAttribDivisor = (i, d) => divisors.set(i, d);
+        gl.vertexAttribPointer = (i, size, _type, _norm, stride, offset) => pointers.set(i, { size, stride, offset });
+        gl.bindFramebuffer = (_t, fb) => { state.fb = fb ? fb.id : 0; };
+        gl.enable = (cap) => enabledCaps.add(cap);
+        gl.disable = (cap) => enabledCaps.delete(cap);
+        gl.depthMask = (flag) => { state.depthMask = !!flag; };
+        gl.viewport = (x, y, w, h) => { state.lastViewport = [x, y, w, h]; };
+        return { gl, state };
+    };
+    const newGfx = async (gl) => (choice === "js" ? createGraphics(gl) : loadGraphics(await wasm(`graphics-${choice}`), gl));
+
+    const { gl, state } = makeTrackedGl();
+    const g = await newGfx(gl);
 
     // Clear with 0 things does not draw anything and keeps mesh static upload.
     g.frame(new Float32Array(0), 0, Float32Array.of(0, 3, 14), Float32Array.of(0, 0, -1), { width: 800, height: 600, sky: [0.5, 0.6, 0.7], paint: [0.1, 0.2, 0.3] });
-    check(draws.length === 0, "an empty scene issues no draws");
+    check(state.draws.length === 0, "an empty scene issues no draws");
 
-    // 0: box in view, 1: box behind camera, 2: near glass (z=6), 3: far glass (z=0), 4: shot (paint), 5: glass behind camera, 6: stressed box
-    const put = (arr, idx, x, y, z, shade, shape, look, stress) => arr.set([x, y, z, 0, 0, 0, 1, 0.5, 0.5, 0.5, shade, shape, look, stress], idx * 14);
-    const things = new Float32Array(7 * 14);
-    put(things, 0, 0, 1, 0, 1, 0, 1, -1);
-    put(things, 1, 0, 1, 25, 1, 0, 1, -1);
-    put(things, 2, 0, 1, 6, 1, 0, 4, -1);
-    put(things, 3, 0, 1, 0, 1, 0, 4, -1);
-    put(things, 4, 1, 1, 0, 1, 1, 7, -1);
-    put(things, 5, 0, 1, 25, 1, 0, 4, -1);
-    put(things, 6, -1, 1, 0, 1, 0, 1, 1);
+    // 19-float Thing: pos(3), turn(4), half(3), shade(1), shape(1), look(1), stress_neg(3), stress_pos(3)
+    const put = (arr, idx, x, y, z, shade, shape, look, sNeg = [-1, -1, -1], sPos = [-1, -1, -1]) =>
+        arr.set([x, y, z, 0, 0, 0, 1, 0.5, 0.5, 0.5, shade, shape, look, ...sNeg, ...sPos], idx * THING);
+    const things = new Float32Array(7 * THING);
+    put(things, 0, 0, 1, 0, 1, 0, 1);
+    put(things, 1, 0, 1, 25, 1, 0, 1);
+    put(things, 2, 0, 1, 6, 1, 0, 4);
+    put(things, 3, 0, 1, 0, 1, 0, 4);
+    put(things, 4, 1, 1, 0, 1, 1, 7);
+    put(things, 5, 0, 1, 25, 1, 0, 4);
+    put(things, 6, -1, 1, 0, 1, 0, 1, [0.1, 0.2, 0.3], [0.4, 0.5, 0.6]);
 
-    draws.length = 0;
+    state.draws.length = 0;
     g.frame(things, 7, Float32Array.of(0, 3, 14), Float32Array.of(0, 0, -1), { width: 800, height: 600, sky: [0.5, 0.6, 0.7], paint: [0.6, 0.06, 0.1] });
     // Expect 2 shadow draws (3 boxes: visible+hidden, 1 ball), 2 solid draws (2 boxes, 1 ball), 1 glass draw (2 panes, hidden omitted).
-    check(draws.length === 5 && draws[0].n === 3 && draws[1].n === 1 && draws[2].n === 2 && draws[3].n === 1 && draws[4].n === 2, "culls view, keeps offscreen shadows, and skips offscreen glass");
-    // Ordered: 0=hidden box (z=25), 1=box (0), 2=stressed box (-1,1,0), 3=ball (1,1,0), 4=far glass (0,1,0), 5=near glass (0,1,6).
-    check(Math.abs(uploaded[0 * 14 + 2] - 25) < 1e-4 && Math.abs(uploaded[4 * 14 + 2] - 0) < 1e-4 && Math.abs(uploaded[5 * 14 + 2] - 6) < 1e-4, "draws far glass before near glass");
-    check(Math.abs(uploaded[2 * 14 + 10] - 0.78) < 1e-3 && Math.abs(uploaded[3 * 14 + 10] - (0.15 + 0.6 * 0.85)) < 1e-3 && Math.abs(uploaded[4 * 14 + 13] - 0.38) < 1e-3, "applies stress heat, shot paint and glass alpha");
+    check(state.draws.length === 5 && state.draws[0].n === 3 && state.draws[1].n === 1 && state.draws[2].n === 2 && state.draws[3].n === 1 && state.draws[4].n === 2, "culls view, keeps offscreen shadows, and skips offscreen glass");
+
+    // Verify 20-float (80-byte) instance attributes at locations 2..7 with divisor 1.
+    const expectedAttrs = [[2, 3, 0], [3, 4, 12], [4, 3, 28], [5, 4, 40], [6, 3, 56], [7, 3, 68]];
+    check(
+        expectedAttrs.every(([loc, size, off]) => {
+            const p = state.pointers.get(loc);
+            return state.attribsEnabled.has(loc) && state.divisors.get(loc) === 1 && p && p.size === size && p.stride === 80 && (p.offset % 80) === off;
+        }),
+        "binds 20-float (80-byte) instance attributes at locations 2..7 with divisor 1",
+    );
+
+    // Ordered: 0=hidden box (z=25), 1=box (0,1,0), 2=stressed box (-1,1,0), 3=ball (1,1,0), 4=far glass (0,1,0), 5=near glass (0,1,6).
+    const u = state.uploaded;
+    check(u.length === 6 * INST && Math.abs(u[0 * INST + 2] - 25) < 1e-4 && Math.abs(u[4 * INST + 2] - 0) < 1e-4 && Math.abs(u[5 * INST + 2] - 6) < 1e-4, "draws far glass before near glass");
+    // Stressed timber box keeps base timber RGBA (1.12, 0.92, 0.68, 1.0) in iColour (no CPU heat baking) and copies 6-face stress verbatim to offsets 14..19.
+    const stressedBase = u.subarray(2 * INST + 10, 2 * INST + 14);
+    const stressedFaces = u.subarray(2 * INST + 14, 2 * INST + 20);
+    const unstressedFaces = u.subarray(1 * INST + 14, 1 * INST + 20);
+    check(
+        Math.abs(stressedBase[0] - 1.12) < 1e-4 && Math.abs(stressedBase[1] - 0.92) < 1e-4 && Math.abs(stressedBase[2] - 0.68) < 1e-4 && Math.abs(stressedBase[3] - 1.0) < 1e-4
+        && [0.1, 0.2, 0.3, 0.4, 0.5, 0.6].every((v, i) => Math.abs(stressedFaces[i] - v) < 1e-5)
+        && unstressedFaces.every((v) => v === -1),
+        "keeps base material colour in iColour (no CPU heat baking) and copies 6-face stress verbatim into iStressNeg/iStressPos",
+    );
+    check(Math.abs(u[3 * INST + 10] - (0.15 + 0.6 * 0.85)) < 1e-3 && Math.abs(u[4 * INST + 13] - 0.38) < 1e-3, "applies shot paint and glass alpha");
+    const cleanExit = (st) => st.fb === 0 && st.depthMask === true && !st.enabledCaps.has(GL_BLEND) && !st.enabledCaps.has(GL_POLYGON_OFFSET_FILL) && st.enabledCaps.has(GL_DEPTH_TEST) && st.enabledCaps.has(GL_CULL_FACE);
+    check(cleanExit(state), "leaves clean GL exit state at end of frame");
     const [cx, cy] = g.place(0, 3, 4);
     check(Math.abs(cx - 0.5) < 1e-4 && Math.abs(cy - 0.5) < 1e-4, "projects the point ahead to the centre of the screen");
+
+    // Multi-viewport independence: 4 independent handles with distinct viewport sizes and cameras.
+    const specs = [
+        { width: 1280, height: 720, eye: Float32Array.of(0, 3, 14), dir: Float32Array.of(0, 0, -1), probe: [0, 3, 4] },
+        { width: 640, height: 400, eye: Float32Array.of(4, 3, 14), dir: Float32Array.of(0, 0, -1), probe: [4, 3, 4] },
+        { width: 390, height: 422, eye: Float32Array.of(-4, 3, 14), dir: Float32Array.of(0, 0, -1), probe: [-4, 3, 4] },
+        { width: 400, height: 300, eye: Float32Array.of(0, 5, 14), dir: Float32Array.of(0, 0, -1), probe: [0, 5, 4] },
+    ];
+    const handles = await Promise.all(specs.map(async () => {
+        const tracked = makeTrackedGl();
+        return { ...tracked, gfx: await newGfx(tracked.gl) };
+    }));
+    handles.forEach((h, i) => {
+        const sp = specs[i];
+        h.gfx.frame(things, 7, sp.eye, sp.dir, { width: sp.width, height: sp.height, sky: [0.5, 0.6, 0.7], paint: [0.6, 0.06, 0.1] });
+    });
+    const multiOk = handles.every((h, i) => {
+        const sp = specs[i];
+        const [px, py] = h.gfx.place(...sp.probe);
+        const vp = h.state.lastViewport;
+        return vp && vp[0] === 0 && vp[1] === 0 && vp[2] === sp.width && vp[3] === sp.height
+            && cleanExit(h.state) && Math.abs(px - 0.5) < 1e-4 && Math.abs(py - 0.5) < 1e-4;
+    });
+    check(multiOk, "supports 4 independent graphics handles with distinct viewports and clean GL exit state");
     return results;
 }
 
@@ -319,7 +583,7 @@ if (!isMainThread) {
     // Games play on C++ physics. Physics and graphics are compared by playing the C++ game on each.
     const ourGraphics = PARTS.graphics.filter((g) => g !== "js");
     const jobs = [], groups = [];
-    const compare = (title, choices) => PLAYS.forEach((play, index) => {
+    const compare = (title, choices) => ALL_PLAYS.forEach((play, index) => {
         const group = { title: `${title}: ${play.name}`, play, runs: choices.map((c) => ({ check: "trace", play: index, ...c })) };
         groups.push(group);
         jobs.push(...group.runs);
@@ -329,11 +593,12 @@ if (!isMainThread) {
     if (ourGraphics.length > 1) compare("Graphics", ourGraphics.map((graphics) => ({ name: NAMES[graphics], game: "cpp", physics: "cpp", graphics })));
     const single = (title, list) => list.length && (groups.push({ title, runs: list }), jobs.push(...list));
     for (const game of PARTS.game) single(`${NAMES[game]} game`, [{ check: "rules", game }, { check: "room", game }]);
-    single("Physics rules", [{ check: "world", physics: "cpp" }, ...LEVELS.map((_, level) => ({ check: "stands", physics: "cpp", level })), ...[0, 1, 2].map((level) => ({ check: "rests", physics: "cpp", level, shots: [0, 1, 3, 4] })), ...[3, 4].flatMap((level) => [0, 1, 3, 4].map((shot) => ({ check: "rests", physics: "cpp", level, shots: [shot] })))]);
+    for (const physics of PARTS.physics) single(`${NAMES[physics]} physics world`, [{ check: "world", physics }]);
+    single("Physics rules", [...LEVELS.map((_, level) => ({ check: "stands", physics: "cpp", level })), ...[0, 1, 2].map((level) => ({ check: "rests", physics: "cpp", level, shots: [0, 1, 3, 4] })), ...[3, 4].flatMap((level) => [0, 1, 3, 4].map((shot) => ({ check: "rests", physics: "cpp", level, shots: [shot] })))]);
     for (const graphics of PARTS.graphics) single(`${NAMES[graphics]} graphics`, [{ check: "drawing", graphics }]);
 
     // Longest first, so that no core is left with a long job at the end.
-    const waiting = [...new Set(jobs)].sort((a, b) => (b.level ?? PLAYS[b.play]?.level ?? 0) - (a.level ?? PLAYS[a.play]?.level ?? 0));
+    const waiting = [...new Set(jobs)].sort((a, b) => (b.level ?? ALL_PLAYS[b.play]?.level ?? 0) - (a.level ?? ALL_PLAYS[a.play]?.level ?? 0));
     const work = async () => {
         const worker = new Worker(new URL(import.meta.url));
         for (let job; (job = waiting.shift());) {
