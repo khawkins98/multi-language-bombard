@@ -24,7 +24,7 @@ run:
 
 ```sh
 node languages/tools/conformance.mjs    # plays the same games in every version and checks the rules
-node languages/tools/bench.mjs          # times them; about two minutes, best on a quiet computer
+node languages/tools/bench.mjs          # times them; about five minutes, best on a quiet computer
 node languages/tools/measure.mjs        # counts the code
 ```
 
@@ -41,33 +41,84 @@ To use your own sounds, put the files in `web/` and name them at the top of
 The `Publish the language comparison` workflow publishes the page to GitHub Pages on
 every push to `main`, or when someone starts it by hand.
 
-## What we measured
+## What it shows
 
-Numbers below are from `node tools/measure.mjs` and `node tools/bench.mjs 3` on Node v24.18.0
-(Apple M5, thread CPU time; brackets show odd/even round spread plus one clock step).
+**How the code is written matters more than the language.** Keeping colours in
+many small lists makes the JavaScript graphics take twice as long. One build setting makes
+the C++ version take three times the memory.
 
-### Code size (lines / words, excluding blanks and comments)
+### Speed
+
+**Speed is not a reason to choose between them here.** Physics takes nearly all the time.
+C++ and Rust are level at it. Blood is slower on every building, by little on the small ones
+and by about 40% on the great manor. Our engines keep up with Box3D while walls are still
+joined; in loose rubble Box3D takes about a quarter less time.
+
+| Milliseconds, lower is better | Blood | C++ | Rust | For comparison |
+| --- | ---: | ---: | ---: | ---: |
+| Physics, small manor coming down | 1.6 | 1.5 | 1.4 | Box3D 1.5 |
+| Physics, its rubble | 2.5 | 2.2 | 2.1 | Box3D 1.7 |
+| Physics, manor coming down | 7.5 | 7.1 | 7.1 | Box3D 7.3 |
+| Physics, great manor coming down | 12 | 8.7 | 8.3 | Box3D 13 |
+| Game, listing what to draw | 0.008 | 0.011 | 0.009 | |
+| Graphics, one frame | 0.039 | 0.021 | 0.016 | JavaScript 0.062 |
+| All three, small manor coming down | 1.7 | 1.4 | 1.4 | |
+| Memory for all three, small manor | 7.3 MB | 8.3 MB | 7.4 MB | |
+| Download for all three, compressed | 83 KB | 57 KB | 65 KB | Box3D alone 216 KB |
+
+At 60 frames a second, a frame has 16.7 ms. The great manor uses half of that or more on a
+fast laptop, so on a slower device it plays in slow motion.
+
+The times are from `bench.mjs` in Node 24 on an Apple M5, the fastest of 5 to 20 rounds while
+the computer was also doing other work. Repeats mostly agree within 20%, so ignore smaller
+gaps in the physics. The graphics repeat within 1%.
+
+### Code
+
+Lines and words, without blank lines and comments. Words count names, keywords, numbers and
+strings, so they do not depend on line breaks.
 
 | Part | Blood | C++ | Rust |
 | --- | ---: | ---: | ---: |
-| Math (shared) | 38 / 343 | 40 / 338 | 95 / 390 |
+| Shared maths | 38 / 343 | 40 / 338 | 95 / 390 |
 | Game | 743 / 4,925 | 761 / 4,744 | 910 / 4,661 |
-| Game glue | 116 / 714 | 121 / 677 | 283 / 1,214 |
-| Physics | 1,445 / 8,461 | 1,028 / 7,156 | 1,575 / 7,989 |
-| Physics glue | 206 / 1,141 | 122 / 909 | 246 / 1,038 |
-| Graphics (with GL) | 411 / 2,455 | 373 / 2,179 | 530 / 2,579 |
-| Total | 2,959 / 18,039 | 2,445 / 16,003 | 3,639 / 17,871 |
+| Physics | 1,445 / 8,457 | 1,030 / 7,153 | 1,575 / 7,983 |
+| Graphics | 411 / 2,455 | 373 / 2,179 | 451 / 2,197 |
+| Code to reach the other parts | 322 / 1,855 | 243 / 1,586 | 529 / 2,252 |
+| **All** | **2,959 / 18,035** | **2,447 / 16,000** | **3,560 / 17,483** |
 
-### Speed and downloads
+Blood has no operators for its own types, so `a + b * c` on vectors becomes
+`a.plus(b.times(c))`. The physics is full of such sums.
 
-- **Game on Box3D (Siege):** whole step takes `0.902 ms (7%)` in Blood, `0.830 ms (17%)` in C++ and
-  `0.992 ms (8%)` in Rust, nearly all of it shared physics (`0.774 to 0.925 ms`). Drawing list: Blood
-  `14.3 µs (4%)`, Rust `20.6 µs (1%)`, C++ `21.4 µs (16%)`. Compressed download: `24 KB`, `16 KB`, `18 KB`.
-- **Physics alone (Small manor, 200 steps):** our scalar engines are `1.20 ms (5%)` in Rust (`34 KB` gz),
-  `1.27 ms (5%)` in C++ (`30 KB` gz) and `1.58 ms (0%)` in Blood (`40 KB` gz), compared with
-  Box3D's SIMD engine at `1.40 ms (4%)` (`216 KB` gz).
-- **Graphics alone (Siege mid-collapse, stub GL):** `33.3 µs (12%)` in Rust (`12 KB` gz),
-  `41.8 µs (8%)` in C++ (`11 KB` gz) and `77.1 µs (17%)` in Blood (`19 KB` gz), against JavaScript
-  at `318 µs (26%)`.
-- **Full stack (Small manor, 50 steps):** Rust `2.11 ms/step (15%)` (`6.9 MB`, `64 KB` gz), C++
-  `2.31 ms/step (10%)` (`24.0 MB`, `56 KB` gz) and Blood `2.96 ms/step (1%)` (`6.7 MB`, `83 KB` gz).
+### Mistakes
+
+The languages differ most in what they do about a mistake. Each of these was made on
+purpose in all three:
+
+| Mistake | Blood | C++ | Rust |
+| --- | --- | --- | --- |
+| Add a kind of shot and forget to say what it does | Will not build; names both places | Builds, with a warning at both places | Will not build; names both places |
+| Keep hold of one part while the list of parts grows | Will not build. The shortest way to write it makes a copy instead, and changes to the copy are lost | Builds without a warning, then plays a different game | Will not build |
+| Let the reload counter pass below zero | Stops | Stops, because this build asks for the check | Stops, because this build asks for the check |
+| Fire, and forget to ask where the new shot is | Stops | Draws the frame without the shot | Draws the frame without the shot |
+
+Blood checks only the functions that something calls, so a mistake in unused code goes
+unnoticed.
+
+### Upkeep
+
+C++ and Rust are stable and well documented. Blood is at version 0.0.28, changes weekly and
+has little to read beyond its own guide, so an upgrade may need code changes.
+
+### How far to trust this
+
+- The same hands wrote all three versions, and know C++ and Rust far better than Blood.
+- The physics was written in C++ first and then carried over, so it suits C++ best.
+- The times come from one Apple M5 Mac. No phone has been timed; the page has a button that
+  times everything on the device you open it on.
+- Box3D is written to work on four numbers at a time, and ours on one. The C++ and Rust
+  compilers turn a little of ours into the same thing; Blood's does not.
+- The graphics times leave out WebGL, which is the same for all. The programs that run on
+  the graphics card are shared as well, because they are written in GLSL.
+- The Box3D module has a workaround. Box3D (commit `804557e`) does not report an overloaded
+  joint when one post holds many boards, so `box3d/physics.c` checks every joint itself.
