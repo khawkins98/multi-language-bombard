@@ -9,5 +9,5 @@ private:
     void put_cannon(const Game& game);
 
     std::vector<Thing> things_;
-    std::vector<float> stress_;
+    std::vector<Stress> stress_;
 };

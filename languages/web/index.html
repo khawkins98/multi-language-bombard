@@ -6,14 +6,19 @@
 <link rel="icon" href="data:,">
 <title>Bombard in Blood, C++ and Rust</title>
 <link rel="stylesheet" href="style.css">
-<canvas id="view" tabindex="0" aria-label="Cannon view. Drag, or use the arrow keys, to aim. Press space to fire."></canvas>
-<div id="ring" hidden></div>
+<div id="stage" data-panes="1" aria-label="Cannon view. Drag or use the arrow keys to aim, WASD to move, right-click or press Space to fire, and scroll to change shot."></div>
 
 <header>
-  <div id="parts"></div>
-  <div class="row">
+  <div id="parts">
+    <div id="preset-bar" class="preset-bar" role="group" aria-label="Stack presets"></div>
+    <div id="custom-matrix" class="custom-matrix" hidden></div>
+  </div>
+  <div class="row header-bar">
     <p id="live" aria-label="Live figures"></p>
-    <button id="open">Compare</button>
+    <div class="header-actions">
+      <div id="split" class="split" role="group" aria-label="Split screen"></div>
+      <button id="open">Compare</button>
+    </div>
   </div>
   <p id="scale" hidden>No load <span></span> Breaking</p>
 </header>
@@ -33,13 +38,13 @@
     <label class="tick"><input type="checkbox" id="endless"> Endless</label>
     <label class="tick"><input type="checkbox" id="sound" checked> Sound</label>
   </div>
+  <p id="hint" class="wide">Drag or arrows to aim, WASD to move, right-click or Space to fire, wheel to change shot.</p>
 </footer>
 
 <dialog id="compare" aria-labelledby="compare-title">
   <h1 id="compare-title">The same game, three times</h1>
   <p>Each language has its own code for the game, the physics and the graphics. Given the same shots, all three agree
-    to the last bit. Box3D is an established physics engine, written to work on four numbers at a time. Ours are written to work
-    on one.</p>
+    to the last bit.</p>
   <div class="scroll"><table>
     <thead><tr><td></td><th scope="col">Blood</th><th scope="col">C++</th><th scope="col">Rust</th></tr></thead>
     <tbody id="results"></tbody>

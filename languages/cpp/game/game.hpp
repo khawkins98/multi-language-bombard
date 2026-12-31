@@ -35,6 +35,7 @@ struct Part {
     ShotKind shot{};  // Only means something when material is Shot.
     bool live = true;
     bool spent = false;  // A shot that has already done its damage.
+    std::uint8_t gen = 0;  // Fracture generation: 0 original, 2 rubble.
 };
 
 struct Phase {
@@ -54,8 +55,6 @@ struct Dummy {
     bool down = false;
 };
 
-inline constexpr Vec3 kEye{0.0f, 2.5f, 30.0f};
-
 struct Game {
     std::vector<Part> parts{};
     std::vector<Pose> poses{};
@@ -70,6 +69,7 @@ struct Game {
     std::uint32_t cracked = 0;
     float start_total = 0;
     float score = 0;
+    Vec3 eye{0.0f, 2.5f, 30.0f};
     float yaw = 0;
     float pitch = 0.06f;
     float kick = 0;
@@ -78,6 +78,7 @@ struct Game {
     void start(Level level, bool free);
     void tick();
     void turn(float dx, float dy);
+    void move(float forward, float right);
     void aim_at(Vec3 target);
     void pick(ShotKind kind);
     bool fire();
@@ -100,7 +101,8 @@ private:
     void take_crushed();
     void burn_fuses();
     void crack(Vec3 at, float radius);
-    void split(std::size_t slot, int nx, int ny, int nz);
+    void split(std::size_t slot, int nx, int ny, int nz, float spall = 0.0f);
+    void split_at(std::size_t slot, int axis, float t, bool transfer_joints = true);
     void watch_dummies();
     void make_sounds() const;
 };

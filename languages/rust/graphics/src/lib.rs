@@ -8,7 +8,8 @@ use std::cell::RefCell;
 use std::f32::consts::{PI, TAU};
 
 const SHADOW_SIZE: i32 = 2048;
-const THING: usize = 14;
+const THING: usize = 21;
+const INST: usize = 22;
 const CUBE_CORNERS: i32 = 36;
 const RINGS: usize = 12;
 const SIDES: usize = 18;
@@ -27,8 +28,6 @@ const TINTS: [[f32; 3]; 9] = [
     [1.0, 1.0, 1.0],
     [0.8, 0.9, 1.1],
 ];
-
-const HEAT: [[f32; 3]; 5] = [[0.16, 0.28, 0.62], [0.45, 0.68, 0.82], [0.98, 0.9, 0.6], [0.96, 0.55, 0.25], [0.78, 0.1, 0.12]];
 
 type Mat4 = [f32; 16];
 
@@ -155,6 +154,25 @@ struct Graphics {
     glass: Vec<(usize, f32)>,
 }
 
+#[inline(always)]
+fn put_inst(dst: &mut [f32; INST], src: &[f32; THING], paint: [f32; 3]) {
+    dst[0..10].copy_from_slice(&src[0..10]);
+    let shade = src[10];
+    let kind = src[12] as i32;
+    let colour = if kind == LOOK_SHOT {
+        paint.map(|v| shade * 0.15 + v * 0.85)
+    } else {
+        let tint = TINTS[if (0..9).contains(&kind) { kind as usize } else { 0 }];
+        tint.map(|v| v * shade)
+    };
+    dst[10..13].copy_from_slice(&colour);
+    dst[13] = if kind == LOOK_GLASS { GLASS_ALPHA } else { 1.0 };
+    dst[14..17].copy_from_slice(&src[13..16]);
+    dst[17] = src[19];
+    dst[18..21].copy_from_slice(&src[16..19]);
+    dst[21] = src[20];
+}
+
 impl Graphics {
     fn new() -> Graphics {
         let sun = v3(0.45, 0.75, 0.5).unit();
@@ -203,7 +221,7 @@ impl Graphics {
             gl_enable_vertex_attrib_array(slot);
             gl_vertex_attrib_pointer(slot, 3, FLOAT, false, 24, offset);
         }
-        for slot in 2..=5 {
+        for slot in 2..=7 {
             gl_enable_vertex_attrib_array(slot);
             gl_vertex_attrib_divisor(slot, 1);
         }
@@ -232,33 +250,15 @@ impl Graphics {
         if n == 0 {
             return;
         }
-        let stride = (THING * 4) as i32;
+        let stride = (INST * 4) as i32;
         let start = from * stride;
         gl_vertex_attrib_pointer(2, 3, FLOAT, false, stride, start);
         gl_vertex_attrib_pointer(3, 4, FLOAT, false, stride, start + 12);
         gl_vertex_attrib_pointer(4, 3, FLOAT, false, stride, start + 28);
         gl_vertex_attrib_pointer(5, 4, FLOAT, false, stride, start + 40);
+        gl_vertex_attrib_pointer(6, 4, FLOAT, false, stride, start + 56);
+        gl_vertex_attrib_pointer(7, 4, FLOAT, false, stride, start + 72);
         gl_draw_arrays_instanced(TRIANGLES, first, count, n);
-    }
-
-    fn put(&mut self, to: usize, from: usize, paint: [f32; 3]) {
-        self.list[to..to + 10].copy_from_slice(&self.input[from..from + 10]);
-        let shade = self.input[from + 10];
-        let kind = self.input[from + 12] as i32;
-        let stress = self.input[from + 13];
-        let colour = if stress >= 0.0 {
-            let t = stress.min(1.0).sqrt() * 4.0;
-            let k = (t as usize).min(3);
-            let f = t - k as f32;
-            [0, 1, 2].map(|c| HEAT[k][c] + (HEAT[k + 1][c] - HEAT[k][c]) * f)
-        } else if kind == LOOK_SHOT {
-            paint.map(|v| shade * 0.15 + v * 0.85)
-        } else {
-            let tint = TINTS[if (0..9).contains(&kind) { kind as usize } else { 0 }];
-            tint.map(|v| v * shade)
-        };
-        self.list[to + 10..to + 13].copy_from_slice(&colour);
-        self.list[to + 13] = if kind == LOOK_GLASS { GLASS_ALPHA } else { 1.0 };
     }
 
     fn frame(&mut self, count: usize, width: i32, height: i32) {
@@ -280,13 +280,13 @@ impl Graphics {
         }
         self.glass.clear();
 
-        for i in 0..count {
-            let k = 12 + i * THING;
-            let (x, y, z) = (self.input[k], self.input[k + 1], self.input[k + 2]);
-            let (hx, hy, hz) = (self.input[k + 7], self.input[k + 8], self.input[k + 9]);
+        let (things, _) = self.input[12..12 + count * THING].as_chunks::<THING>();
+        for (i, src) in things.iter().enumerate() {
+            let (x, y, z) = (src[0], src[1], src[2]);
+            let (hx, hy, hz) = (src[7], src[8], src[9]);
             let reach = ((hx * hx + hy * hy) + hz * hz).sqrt();
             let seen = edges.iter().all(|p| ((p.a * x + p.b * y) + p.c * z) + p.d >= -reach * p.len);
-            let kind = self.input[k + 12] as i32;
+            let kind = src[12] as i32;
             if kind == LOOK_GLASS {
                 if !seen {
                     continue;
@@ -294,29 +294,25 @@ impl Graphics {
                 let (dx, dy, dz) = (x - eye.x, y - eye.y, z - eye.z);
                 self.glass.push((i, (dx * dx + dy * dy) + dz * dz));
             } else {
-                let ball = if self.input[k + 11] != 0.0 { 2 } else { 0 };
+                let ball = if src[11] != 0.0 { 2 } else { 0 };
                 self.groups[ball + usize::from(seen)].push(i);
             }
         }
         self.glass.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
 
         let total: usize = self.groups.iter().map(Vec::len).sum::<usize>() + self.glass.len();
-        if self.list.len() < total * THING {
-            self.list.resize(total * THING * 2, 0.0);
+        if self.list.len() < total * INST {
+            self.list.resize(total * INST * 2, 0.0);
         }
-        let mut to = 0;
-        for group in 0..4 {
-            let len = self.groups[group].len();
-            for j in 0..len {
-                let i = self.groups[group][j];
-                self.put(to * THING, 12 + i * THING, paint);
-                to += 1;
+        let (dsts, _) = self.list[..total * INST].as_chunks_mut::<INST>();
+        let mut out = dsts.iter_mut();
+        for group in &self.groups {
+            for &i in group {
+                put_inst(out.next().unwrap(), &things[i], paint);
             }
         }
-        for j in 0..self.glass.len() {
-            let i = self.glass[j].0;
-            self.put(to * THING, 12 + i * THING, paint);
-            to += 1;
+        for &(i, _) in &self.glass {
+            put_inst(out.next().unwrap(), &things[i], paint);
         }
 
         let (hidden_boxes, boxes, hidden_balls, balls, glass) = (
@@ -331,10 +327,10 @@ impl Graphics {
 
         gl_bind_vertex_array(self.vao);
         gl_bind_buffer(ARRAY_BUFFER, self.instances);
-        self.room = self.room.max(total * THING * 4);
+        self.room = self.room.max(total * INST * 4);
         gl_buffer_alloc(ARRAY_BUFFER, self.room, DYNAMIC_DRAW);
         if total > 0 {
-            buffer_sub_data(ARRAY_BUFFER, 0, &self.list[..total * THING]);
+            buffer_sub_data(ARRAY_BUFFER, 0, &self.list[..total * INST]);
         }
 
         gl_active_texture(TEXTURE0);

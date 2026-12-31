@@ -1,11 +1,11 @@
-// The page: input, timing, and swapping the parts of the game.
+// The page: input, timing, presets, split-screen comparison and swapping the parts of the game.
 import { COLLAPSES, MEASURES, compare, compareGraphics, compareMixes, comparePhysics, idleWebGl } from "./bench.js";
 import { createGraphics, openWebGl } from "./graphics.js";
 import { LEVELS, NAMES, PARTS, PHASE, SHOTS, loadGame, loadGraphics, loadPhysics } from "./load.js";
 import { createSpeaker, prepare } from "./sound.js";
 
 const $ = (id) => document.getElementById(id);
-const canvas = $("view");
+const stage = $("stage");
 const STEP = 1000 / 60;
 const BOMB = SHOTS.indexOf("Bomb");
 // Longest silent replay when the player swaps the game's language, in milliseconds. Past this the shots are fired again in view.
@@ -16,6 +16,20 @@ const COLOURS = {
     cpp: { sky: [0.63, 0.75, 0.88], paint: [0.06, 0.28, 0.58] },
     rust: { sky: [0.9, 0.77, 0.58], paint: [0.6, 0.27, 0.02] },
 };
+const PRESETS = [
+    { id: "blood", label: "All Blood", stack: { game: "blood", physics: "blood", graphics: "blood" } },
+    { id: "cpp", label: "All C++", stack: { game: "cpp", physics: "cpp", graphics: "cpp" } },
+    { id: "rust", label: "All Rust", stack: { game: "rust", physics: "rust", graphics: "rust" } },
+    { id: "blood-js", label: "Blood + JS", stack: { game: "blood", physics: "blood", graphics: "js" } },
+];
+const sameStack = (a, b) => a.game === b.game && a.physics === b.physics && a.graphics === b.graphics;
+const presetFor = (stack) => PRESETS.find((p) => sameStack(p.stack, stack)) ?? null;
+const stackLabel = (stack) => {
+    const preset = presetFor(stack);
+    if (preset) return preset.label;
+    return `${NAMES[stack.game]} / ${NAMES[stack.physics]} / ${stack.graphics === "js" ? "JS" : NAMES[stack.graphics]}`;
+};
+
 const element = (tag, props = {}, ...children) => {
     const e = Object.assign(document.createElement(tag), props);
     e.append(...children);
@@ -33,18 +47,20 @@ const fail = (error) => {
 };
 
 let stopped = false, swapping = false;
-let game = null, physics = null;
-const chosen = { game: "blood", physics: "box3d", graphics: "js" };
-const graphics = {}; // Each kind once it has been used.
+let panes = []; // 1 to 4 independent game + physics + graphics + WebGL contexts.
+let customOpen = false;
 let level = 0, endless = false, shot = 0;
 // Everything the player did since the level started, so that it can be done again. Other physics takes longer or shorter to
 // settle, so each action has two times: steps since the level was built, and steps since play began.
 let steps = 0, began = null, firstShot = 0, log = [];
 let script = null; // What is still to be done again.
+const keys = new Set(); // Held WASD keys.
+
+const primary = () => panes[0];
 
 // ---------------------------------------------------------------- sound
 
-let audio = null, speaker = null, settling = true;
+let audio = null, speaker = null;
 // Browsers allow sound only after a touch, click or key.
 function wakeSound() {
     if (!$("sound").checked || !("AudioContext" in window)) return;
@@ -54,14 +70,20 @@ function wakeSound() {
 }
 function play(...event) {
     // Catching up after a swap, and a level settling, are silent.
-    if (swapping || settling || !$("sound").checked || audio?.state !== "running") return;
+    const p = primary();
+    if (!p || swapping || p.settling || !$("sound").checked || audio?.state !== "running") return;
     speaker.play(...event);
+}
+function syncListener() {
+    const p = primary();
+    if (!speaker || !p?.game) return;
+    speaker.setListener(p.game.read("eyeX"), p.game.read("eyeY"), p.game.read("eyeZ"), p.game.read("yaw"));
 }
 for (const type of ["pointerdown", "pointerup", "keydown"]) addEventListener(type, wakeSound, { capture: true });
 $("stress").addEventListener("change", (e) => ($("scale").hidden = !e.target.checked));
 $("sound").addEventListener("change", (e) => (e.target.checked ? wakeSound() : audio?.suspend()));
 
-// ---------------------------------------------------------------- loading and swapping
+// ---------------------------------------------------------------- loading and panes
 
 const files = {};
 const fetchPart = (part, choice) => (files[`${part}-${choice}`] ??= (async () => {
@@ -76,83 +98,134 @@ async function zippedSize(bytes) {
     return (await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer()).byteLength;
 }
 
-let drawing = 0; // Time spent in the graphics module during the last frame.
-async function graphicsFor(choice) {
-    let g = graphics[choice];
+async function graphicsFor(pane, choice) {
+    let g = pane.graphicsCache[choice];
     if (!g) {
-        g = choice === "js" ? createGraphics(webgl) : await loadGraphics((await fetchPart("graphics", choice)).module, webgl);
-        graphics[choice] = g;
+        g = choice === "js" ? createGraphics(pane.gl) : await loadGraphics((await fetchPart("graphics", choice)).module, pane.gl);
+        pane.graphicsCache[choice] = g;
     }
     return {
         frame(...args) {
             const from = performance.now();
             g.frame(...args);
-            drawing = performance.now() - from;
+            pane.drawing = performance.now() - from;
         },
         place: g.place,
     };
 }
-let webgl, screen;
 
-function act(name, ...args) {
-    log.push({ step: steps, since: began === null ? 0 : steps - began, name, args });
-    if (name === "pick") shot = args[0];
-    if (name === "fire" && script) say("");
-    return game[name](...args);
-}
-/** Something the player does, which ends any replay. */
-function player(name, ...args) {
-    if (script) say("");
-    script = null;
-    return act(name, ...args);
-}
-
-function step(times) {
-    while (script?.length && began !== null && script[0].since <= steps - began) {
-        const { name, args } = script.shift();
-        act(name, ...args);
+function createPaneDom(index) {
+    const canvas = element("canvas", { className: "pane-view", tabIndex: index === 0 ? 0 : -1 });
+    if (index === 0) {
+        canvas.id = "view";
+        canvas.setAttribute("aria-label", "Cannon view. Drag or use arrow keys to aim, WASD to move, right-click or Space to fire, wheel to change shot.");
     }
-    if (script?.length === 0) script = null;
-    const a = performance.now();
-    game.step();
-    const b = performance.now();
-    game.rules();
-    if (times) {
-        times.steps++;
-        times.physics += b - a;
-        times.game += performance.now() - b;
+    const ring = element("div", { className: "ring", hidden: true });
+    if (index === 0) ring.id = "ring";
+
+    const select = element("select", { className: "pane-stack", ariaLabel: `Pane ${index + 1} stack` });
+    for (const preset of PRESETS) select.append(new Option(preset.label, preset.id));
+    select.append(new Option("Custom", "custom"));
+
+    const timesEl = element("span", { className: "pane-times" }, "");
+    const hud = element("div", { className: "pane-hud", hidden: panes.length < 2 }, select, timesEl);
+    const root = element("div", { className: "pane" }, canvas, ring, hud);
+    return { root, canvas, ring, hud, select, timesEl };
+}
+
+async function createPane(index, stack, withSound) {
+    const dom = createPaneDom(index);
+    stage.append(dom.root);
+    const gl = openWebGl(dom.canvas);
+    const onLost = () => fail(new Error("The browser took back the graphics card."));
+    dom.canvas.addEventListener("webglcontextlost", onLost);
+    const pane = {
+        index,
+        ...dom,
+        gl,
+        onLost,
+        graphicsCache: {},
+        screen: null,
+        physics: null,
+        game: null,
+        chosen: { ...stack },
+        drawing: 0,
+        recent: [],
+        settling: true,
+        withSound,
+    };
+    pane.root.dataset.lang = pane.chosen.game;
+    dom.select.addEventListener("change", (e) => {
+        const preset = PRESETS.find((p) => p.id === e.target.value);
+        if (!preset) return;
+        setPaneStack(pane, preset.stack).catch(fail);
+    });
+    pane.screen = await graphicsFor(pane, pane.chosen.graphics);
+    await loadPaneEngine(pane);
+    syncPaneHud(pane);
+    return pane;
+}
+
+async function loadPaneEngine(pane) {
+    const [g, p] = await Promise.all([fetchPart("game", pane.chosen.game), fetchPart("physics", pane.chosen.physics)]);
+    pane.physics = await loadPhysics(p.module);
+    pane.game = await loadGame(g.module, pane.physics, pane.screen, pane.withSound ? play : () => {});
+}
+
+function disposePane(pane) {
+    pane.canvas.removeEventListener("webglcontextlost", pane.onLost);
+    for (const g of Object.values(pane.graphicsCache)) g.dispose?.();
+    pane.graphicsCache = {};
+    pane.gl?.getExtension("WEBGL_lose_context")?.loseContext();
+    pane.root.remove();
+    pane.game = null;
+    pane.physics = null;
+    pane.screen = null;
+    pane.gl = null;
+}
+
+function syncPaneHud(pane) {
+    pane.root.dataset.lang = pane.chosen.game;
+    const preset = presetFor(pane.chosen);
+    const customOpt = pane.select.querySelector('option[value="custom"]');
+    if (customOpt) {
+        customOpt.hidden = !!preset;
+        customOpt.textContent = preset ? "Custom" : stackLabel(pane.chosen);
     }
-    steps++;
-    if (began === null && game.read("phase") !== PHASE.settling) began = steps;
+    pane.select.value = preset ? preset.id : "custom";
+    pane.hud.hidden = panes.length < 2;
 }
 
-const fired = (list) => list.some(({ name }) => name === "fire");
-
-function start() {
-    steps = 0;
-    began = null;
-    log = [];
-    script = null;
-    firstShot = shot;
-    game.start(level, endless);
-    game.pick(shot);
-    recent.length = 0;
-    say("Settling");
-    showControls();
+function syncStageLayout() {
+    stage.dataset.panes = String(panes.length);
+    document.body.dataset.split = String(panes.length > 1);
+    for (const b of $("split").querySelectorAll("button")) b.setAttribute("aria-pressed", Number(b.dataset.panes) === panes.length);
+    for (const p of panes) syncPaneHud(p);
+    // Defer resize until layout has applied so getBoundingClientRect returns exact tile dimensions.
+    resize();
 }
 
-/** Starts the level over and does everything again at the same moments. */
-function again() {
-    const past = [...log, ...(script ?? [])];
-    shot = firstShot;
-    start();
-    // Without a shot there is nothing to watch, so only keep the aim.
-    script = fired(past) ? past : past.map((action) => ({ ...action, since: 0 }));
+function resize() {
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    for (const p of panes) {
+        const w = Math.max(1, Math.round((p.canvas.clientWidth || innerWidth) * dpr));
+        const h = Math.max(1, Math.round((p.canvas.clientHeight || innerHeight) * dpr));
+        if (p.canvas.width !== w || p.canvas.height !== h) {
+            p.canvas.width = w;
+            p.canvas.height = h;
+        }
+    }
+}
+
+function nextDistinctStack(used) {
+    for (const preset of PRESETS) {
+        if (!used.some((s) => sameStack(s, preset.stack))) return { ...preset.stack };
+    }
+    return { ...PRESETS[0].stack };
 }
 
 /** Plays everything so far on `next`, unseen, which brings it to exactly the same moment. */
-async function catchUp(next) {
-    const target = steps, past = log;
+async function catchUp(next, target = steps, past = log) {
     next.start(level, endless);
     next.pick(firstShot);
     let pause = performance.now();
@@ -168,38 +241,154 @@ async function catchUp(next) {
     }
 }
 
-async function choose(part, choice) {
-    if (swapping || chosen[part] === choice) return;
+async function setPaneCount(count) {
+    if (swapping || count === panes.length || count < 1 || count > 4) return;
     swapping = true;
-    chosen[part] = choice;
-    showChoices();
     try {
-        if (part === "graphics") {
-            screen = await graphicsFor(choice);
-            game.drawWith(screen);
+        if (count < panes.length) {
+            while (panes.length > count) disposePane(panes.pop());
         } else {
-            await newGame();
-            // The same physics gives the same collapse, so another language can carry on where the last one was. Other
-            // physics gives another collapse, which is worth watching from the start.
-            if (part === "game" && steps * (mean("physics") + mean("game")) < PATIENCE) await catchUp(game);
-            else again();
+            const p0 = primary();
+            const recentSteps = p0.recent.reduce((sum, t) => sum + t.steps, 0) || 1;
+            const stepMs = ((mean(p0.recent, "physics") + mean(p0.recent, "game")) * p0.recent.length) / recentSteps;
+            const canCatchUp = (count - panes.length) * steps * stepMs < PATIENCE;
+            const used = panes.map((p) => p.chosen);
+            while (panes.length < count) {
+                const stack = nextDistinctStack(used);
+                used.push(stack);
+                const pane = await createPane(panes.length, stack, false);
+                panes.push(pane);
+                if (canCatchUp) {
+                    await catchUp(pane.game);
+                    pane.settling = pane.game.read("phase") === PHASE.settling;
+                }
+            }
+            if (!canCatchUp) again();
+        }
+        syncStageLayout();
+        showChoices();
+        last = 0;
+        carry = 0;
+        for (const p of panes) p.recent.length = 0;
+    } finally {
+        swapping = false;
+    }
+}
+
+async function setPaneStack(pane, nextStack) {
+    if (swapping || sameStack(pane.chosen, nextStack)) return;
+    const prev = { ...pane.chosen };
+    swapping = true;
+    pane.chosen = { ...nextStack };
+    syncPaneHud(pane);
+    if (pane === primary()) showChoices();
+    try {
+        if (prev.graphics !== nextStack.graphics) {
+            pane.screen = await graphicsFor(pane, nextStack.graphics);
+            pane.game.drawWith(pane.screen);
+        }
+        const needEngine = prev.game !== nextStack.game || prev.physics !== nextStack.physics;
+        if (needEngine) {
+            await loadPaneEngine(pane);
+            const p0 = primary();
+            const canCatchUp = prev.physics === nextStack.physics && steps * (mean(p0.recent, "physics") + mean(p0.recent, "game")) < PATIENCE;
+            if (canCatchUp) {
+                await catchUp(pane.game);
+                pane.settling = pane.game.read("phase") === PHASE.settling;
+            } else {
+                again();
+            }
         }
     } finally {
         swapping = false;
     }
-    recent.length = 0;
+    for (const p of panes) p.recent.length = 0;
     last = 0;
 }
 
-async function newGame() {
-    const [g, p] = await Promise.all([fetchPart("game", chosen.game), fetchPart("physics", chosen.physics)]);
-    physics = await loadPhysics(p.module);
-    game = await loadGame(g.module, physics, screen, play);
+async function choose(part, choice) {
+    const p = primary();
+    if (!p || swapping || p.chosen[part] === choice) return;
+    await setPaneStack(p, { ...p.chosen, [part]: choice });
+}
+
+// ---------------------------------------------------------------- actions and stepping
+
+function act(name, ...args) {
+    log.push({ step: steps, since: began === null ? 0 : steps - began, name, args });
+    if (name === "pick") shot = args[0];
+    if (name === "fire" && script) say("");
+    let result = false;
+    for (const p of panes) {
+        const r = p.game[name](...args);
+        if (p === primary()) result = r;
+    }
+    return result;
+}
+/** Something the player does, which ends any replay. */
+function player(name, ...args) {
+    if (script) say("");
+    script = null;
+    return act(name, ...args);
+}
+
+function step(allTimes, readInput) {
+    while (script?.length && began !== null && script[0].since <= steps - began) {
+        const { name, args } = script.shift();
+        act(name, ...args);
+    }
+    if (script?.length === 0) script = null;
+    if (readInput && keys.size > 0) {
+        const forward = (keys.has("w") ? 1 : 0) - (keys.has("s") ? 1 : 0);
+        const right = (keys.has("d") ? 1 : 0) - (keys.has("a") ? 1 : 0);
+        if (forward !== 0 || right !== 0) player("move", forward, right);
+    }
+    for (let i = 0; i < panes.length; i++) {
+        const p = panes[i];
+        const a = performance.now();
+        p.game.step();
+        const b = performance.now();
+        p.game.rules();
+        if (allTimes) {
+            const t = allTimes[i];
+            t.steps++;
+            t.physics += b - a;
+            t.game += performance.now() - b;
+        }
+    }
+    steps++;
+    if (began === null && primary().game.read("phase") !== PHASE.settling) began = steps;
+}
+
+const fired = (list) => list.some(({ name }) => name === "fire");
+
+function start() {
+    steps = 0;
+    began = null;
+    log = [];
+    script = null;
+    firstShot = shot;
+    for (const p of panes) {
+        p.game.start(level, endless);
+        p.game.pick(shot);
+        p.recent.length = 0;
+        p.settling = true;
+    }
+    say("Settling");
+    showControls();
+}
+
+/** Starts the level over and does everything again at the same moments. */
+function again() {
+    const past = [...log, ...(script ?? [])];
+    shot = firstShot;
+    start();
+    // Without a shot there is nothing to watch, so only keep the aim.
+    script = fired(past) ? past : past.map((action) => ({ ...action, since: 0 }));
 }
 
 // ---------------------------------------------------------------- frames
 
-const recent = [];
 let last = 0, carry = 0, shown = 0;
 
 function frame(now) {
@@ -213,34 +402,45 @@ function frame(now) {
 }
 
 function tick(now) {
-    if (!game || swapping || $("compare").open) {
+    if (!panes.length || swapping || $("compare").open) {
         last = 0;
         return;
     }
     const passed = last ? now - last : STEP, from = performance.now();
     last = now;
-    const times = { frame: passed, steps: 0, physics: 0, game: 0, graphics: 0 };
-    settling = game.read("phase") === PHASE.settling;
-    if (settling) {
-        for (let i = 0; i < 5 && game.read("phase") === PHASE.settling && performance.now() - from < 30; i++) step();
+    const allTimes = panes.map(() => ({ frame: passed, steps: 0, physics: 0, game: 0, graphics: 0 }));
+    const p0 = primary();
+    const isSettling = p0.game.read("phase") === PHASE.settling;
+    for (const p of panes) p.settling = p.game.read("phase") === PHASE.settling;
+    if (isSettling) {
+        for (let i = 0; i < 5 && p0.game.read("phase") === PHASE.settling && performance.now() - from < 30; i++) {
+            step(null, false);
+        }
         if (began !== null) say(script && fired(script) ? "Same shots again" : "");
         carry = 0;
     } else {
         carry = Math.min(carry + passed, 50);
         while (carry >= STEP * 0.98) {
-            step(times);
+            step(allTimes, true);
             carry -= STEP;
             // A device that cannot keep up plays in slow motion, so the controls still answer.
             if (performance.now() - from > 12) carry = 0;
         }
         carry = Math.max(carry, 0);
-        if (recent.push(times) > 90) recent.shift();
+        for (let i = 0; i < panes.length; i++) {
+            if (panes[i].recent.push(allTimes[i]) > 90) panes[i].recent.shift();
+        }
     }
-    const a = performance.now();
-    game.draw({ width: canvas.width, height: canvas.height, stress: $("stress").checked, ...COLOURS[chosen.game] });
-    times.graphics = drawing;
-    times.game += performance.now() - a - drawing;
-    placeRing();
+    syncListener();
+    const stress = $("stress").checked;
+    for (let i = 0; i < panes.length; i++) {
+        const p = panes[i];
+        const a = performance.now();
+        p.game.draw({ width: p.canvas.width, height: p.canvas.height, stress, ...COLOURS[p.chosen.game] });
+        allTimes[i].graphics = p.drawing;
+        allTimes[i].game += performance.now() - a - p.drawing;
+        placeRing(p);
+    }
     if (now - shown > 250) {
         shown = now;
         showLive();
@@ -248,28 +448,49 @@ function tick(now) {
     }
 }
 
-function placeRing() {
-    const [x, y] = screen.place(game.read("ringX"), game.read("ringY"), game.read("ringZ"));
-    const playing = game.read("phase") === PHASE.playing;
-    $("ring").hidden = !playing || !(x > 0 && x < 1 && y > 0 && y < 1);
-    $("ring").style.transform = `translate(${x * innerWidth}px, ${y * innerHeight}px)`;
+function placeRing(p) {
+    const [x, y] = p.screen.place(p.game.read("ringX"), p.game.read("ringY"), p.game.read("ringZ"));
+    const playing = p.game.read("phase") === PHASE.playing;
+    p.ring.hidden = !playing || !(x > 0 && x < 1 && y > 0 && y < 1);
+    p.ring.style.transform = `translate(${x * p.canvas.clientWidth}px, ${y * p.canvas.clientHeight}px)`;
 }
 
-function mean(key) { return recent.reduce((sum, t) => sum + t[key], 0) / (recent.length || 1); }
+function mean(list, key) { return list.reduce((sum, t) => sum + t[key], 0) / (list.length || 1); }
+
+const fmtMs = (ms) => `${ms.toFixed(ms < 10 ? 2 : 1)} ms`;
 
 function showLive() {
-    if (recent.length < 10) return;
-    const s = game.state(), stepped = recent.reduce((n, t) => n + t.steps, 0) || 1, speed = (mean("steps") * STEP) / mean("frame");
-    const per = { physics: (mean("physics") * recent.length) / stepped, game: mean("game"), graphics: mean("graphics") };
-    for (const [part, ms] of Object.entries(per)) $(`time-${part}`).textContent = `${ms.toFixed(ms < 10 ? 2 : 1)} ms`;
-    const facts = [`${Math.round(1000 / mean("frame"))} fps`, `${s.parts.toLocaleString("en")} parts`];
+    const p0 = primary();
+    if (!p0 || p0.recent.length < 10) return;
+    const s = p0.game.state();
+    const stepped = p0.recent.reduce((n, t) => n + t.steps, 0) || 1;
+    const speed = (mean(p0.recent, "steps") * STEP) / mean(p0.recent, "frame");
+    const per = {
+        physics: (mean(p0.recent, "physics") * p0.recent.length) / stepped,
+        game: mean(p0.recent, "game"),
+        graphics: mean(p0.recent, "graphics"),
+    };
+    for (const [part, ms] of Object.entries(per)) $(`time-${part}`).textContent = fmtMs(ms);
+    const facts = [`${Math.round(1000 / mean(p0.recent, "frame"))} fps`, `${s.parts.toLocaleString("en")} parts`];
     if (s.dummies) facts.push(`${s.down} of ${s.dummies} dummies down`);
-    if (speed < 0.93 && recent.length > 45) facts.push(`${Math.round(speed * 100)}% speed`);
+    if (speed < 0.93 && p0.recent.length > 45) facts.push(`${Math.round(speed * 100)}% speed`);
     $("live").replaceChildren(...facts.map((text) => element("span", {}, text)));
+
+    if (panes.length > 1) {
+        for (const p of panes) {
+            if (p.recent.length < 5) continue;
+            const n = p.recent.reduce((sum, t) => sum + t.steps, 0) || 1;
+            const stepMs = ((mean(p.recent, "physics") + mean(p.recent, "game")) * p.recent.length) / n;
+            const drawMs = mean(p.recent, "graphics");
+            p.timesEl.textContent = `step ${fmtMs(stepMs)} · draw ${fmtMs(drawMs)}`;
+        }
+    }
 }
 
 function showControls() {
-    const s = game.state();
+    const p0 = primary();
+    if (!p0) return;
+    const s = p0.game.state();
     $("fire").disabled = s.phase !== PHASE.playing || (shot === BOMB && s.bombs === 0);
     const left = endless ? "" : `${s.shots} left`;
     if ($("fire").dataset.left !== left) {
@@ -288,48 +509,115 @@ function showControls() {
 }
 
 function showChoices() {
-    document.body.dataset.running = chosen.game;
-    for (const b of $("parts").querySelectorAll("button")) b.setAttribute("aria-pressed", chosen[b.dataset.part] === b.dataset.choice);
+    const p0 = primary();
+    if (!p0) return;
+    document.body.dataset.running = p0.chosen.game;
+    const active = presetFor(p0.chosen);
+    for (const b of $("preset-bar").querySelectorAll("button[data-preset]")) {
+        b.setAttribute("aria-pressed", active?.id === b.dataset.preset);
+    }
+    $("toggle-custom").setAttribute("aria-expanded", String(customOpen));
+    $("custom-matrix").hidden = !customOpen;
+    for (const b of $("custom-matrix").querySelectorAll("button")) {
+        b.setAttribute("aria-pressed", p0.chosen[b.dataset.part] === b.dataset.choice);
+    }
+    syncPaneHud(p0);
 }
 
 // ---------------------------------------------------------------- input
 
 function fire() {
-    if (!game || swapping || !player("fire")) return;
+    if (!ready() || !player("fire")) return;
     showControls();
 }
-function resize() {
-    const dpr = Math.min(devicePixelRatio || 1, 2);
-    canvas.width = Math.round(innerWidth * dpr);
-    canvas.height = Math.round(innerHeight * dpr);
-}
-const ready = () => game && !swapping;
+const ready = () => panes.length > 0 && !swapping;
 
 let drag = null;
-canvas.addEventListener("pointerdown", (e) => {
+stage.addEventListener("pointerdown", (e) => {
+    if (e.target.closest(".pane-hud")) return;
+    if (!ready()) return;
+    if (e.button === 2) {
+        e.preventDefault();
+        fire();
+        return;
+    }
+    if (e.button !== 0 && e.pointerType === "mouse") return;
     drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
-    canvas.setPointerCapture(e.pointerId);
+    stage.setPointerCapture(e.pointerId);
 });
-canvas.addEventListener("pointermove", (e) => {
+stage.addEventListener("pointermove", (e) => {
     if (drag?.id !== e.pointerId || !ready()) return;
     const k = 0.9 / Math.min(innerWidth, innerHeight);
     player("turn", (e.clientX - drag.x) * k, (drag.y - e.clientY) * k);
     drag.x = e.clientX;
     drag.y = e.clientY;
 });
-for (const type of ["pointerup", "pointercancel"]) canvas.addEventListener(type, (e) => { if (drag?.id === e.pointerId) drag = null; });
+for (const type of ["pointerup", "pointercancel"]) stage.addEventListener(type, (e) => { if (drag?.id === e.pointerId) drag = null; });
+
+let wheelAccum = 0, lastWheel = 0;
+stage.addEventListener("wheel", (e) => {
+    if (e.target.closest(".pane-hud")) return;
+    if (!ready() || $("compare").open) return;
+    e.preventDefault();
+    if (e.deltaY === 0) return;
+    const now = performance.now();
+    if (now - lastWheel > 150) wheelAccum = 0;
+    lastWheel = now;
+    wheelAccum += e.deltaY;
+    if (e.deltaMode === 0 && Math.abs(wheelAccum) < 4) return;
+    const dir = wheelAccum > 0 ? 1 : -1;
+    wheelAccum = 0;
+    let next = (shot + dir + SHOTS.length) % SHOTS.length;
+    if (next === BOMB && primary().game.read("bombs") === 0) next = (next + dir + SHOTS.length) % SHOTS.length;
+    player("pick", next);
+    showControls();
+}, { passive: false });
 
 $("fire").addEventListener("pointerdown", (e) => { if (e.button === 0) fire(); });
 $("fire").addEventListener("click", (e) => { if (e.detail === 0) fire(); }); // Keyboard and assistive technology.
+
 addEventListener("keydown", (e) => {
-    if ($("compare").open || !ready() || e.target.matches("button, select, input")) return;
+    if ($("compare").open || !ready() || e.metaKey || e.ctrlKey || e.altKey) return;
+    const k = e.key.toLowerCase();
+    if (k === "w" || k === "a" || k === "s" || k === "d") {
+        if (e.target.matches('select, textarea, input:not([type="checkbox"])')) return;
+        keys.add(k);
+        e.preventDefault();
+        return;
+    }
+    if (e.target.matches("button, select, input, textarea")) return;
     const turn = { ArrowLeft: [-0.02, 0], ArrowRight: [0.02, 0], ArrowUp: [0, 0.015], ArrowDown: [0, -0.015] }[e.key];
     if (turn) player("turn", ...turn);
     else if (e.key === " " && !e.repeat) fire();
     else return;
     e.preventDefault();
 });
+addEventListener("keyup", (e) => {
+    const k = e.key.toLowerCase();
+    if (k === "w" || k === "a" || k === "s" || k === "d") keys.delete(k);
+});
+addEventListener("blur", () => keys.clear());
 
+// Preset buttons + Custom matrix toggle
+for (const preset of PRESETS) {
+    const b = element("button", {}, preset.label);
+    b.dataset.preset = preset.id;
+    b.addEventListener("click", () => {
+        if (!ready()) return;
+        setPaneStack(primary(), preset.stack).catch(fail);
+    });
+    $("preset-bar").append(b);
+}
+const customToggle = element("button", { id: "toggle-custom" }, "Custom");
+customToggle.setAttribute("aria-expanded", "false");
+customToggle.setAttribute("aria-controls", "custom-matrix");
+customToggle.addEventListener("click", () => {
+    customOpen = !customOpen;
+    showChoices();
+});
+$("preset-bar").append(customToggle);
+
+// Custom 3-row matrix with consistent Blood, C++, Rust column order (plus JS on Graphics).
 for (const [part, title] of [["game", "Game"], ["physics", "Physics"], ["graphics", "Graphics"]]) {
     const choices = PARTS[part].map((choice) => {
         const b = element("button", { ariaLabel: NAMES[choice] }, choice === "js" ? "JS" : NAMES[choice]);
@@ -341,8 +629,17 @@ for (const [part, title] of [["game", "Game"], ["physics", "Physics"], ["graphic
     const name = element("span", { id: `name-${part}`, className: "name" }, title), group = element("div", { className: "choices" }, ...choices);
     group.setAttribute("role", "group");
     group.setAttribute("aria-labelledby", name.id);
-    $("parts").append(name, group, element("span", { id: `time-${part}`, className: "time" }));
+    $("custom-matrix").append(name, group, element("span", { id: `time-${part}`, className: "time" }));
 }
+
+// Split-screen selector (1, 2, 3, 4)
+for (const [count, label] of [[1, "Single view"], [2, "2-way split"], [3, "3-way split"], [4, "4-way split"]]) {
+    const b = element("button", { ariaLabel: label, title: label }, String(count));
+    b.dataset.panes = String(count);
+    b.addEventListener("click", () => setPaneCount(count).catch(fail));
+    $("split").append(b);
+}
+
 LEVELS.forEach((name, i) => $("level").append(new Option(name, i)));
 $("level").addEventListener("change", (e) => {
     level = Number(e.target.value);
@@ -364,7 +661,8 @@ SHOTS.forEach((name, i) => {
     $("shots").append(b);
 });
 addEventListener("resize", resize);
-document.addEventListener("visibilitychange", () => { last = 0; });
+if ("ResizeObserver" in window) new ResizeObserver(resize).observe(stage);
+document.addEventListener("visibilitychange", () => { last = 0; keys.clear(); });
 document.addEventListener("contextmenu", (e) => { if (!$("compare").open) e.preventDefault(); });
 
 // ---------------------------------------------------------------- the comparison
@@ -373,18 +671,18 @@ const kb = (n) => (n === null ? "" : `${Math.round(n / 1000)} KB`);
 const row = (name, note, cells) => element("tr", {}, element("th", { scope: "row" }, name, element("span", {}, note)), ...cells.map((text) => element("td", {}, text)));
 
 async function openCompare() {
+    keys.clear();
     $("compare").showModal();
     const langs = PARTS.game;
-    const [games, phys, gfx, box3d] = await Promise.all([
+    const [games, phys, gfx] = await Promise.all([
         Promise.all(langs.map((c) => fetchPart("game", c))),
         Promise.all(langs.map((c) => fetchPart("physics", c))),
         Promise.all(langs.map((c) => fetchPart("graphics", c))),
-        fetchPart("physics", "box3d"),
     ]);
     if ($("results").children.length === 0) {
         $("results").append(
             row("Game download", "compressed WebAssembly", games.map((f) => kb(f.zipped ?? f.size))),
-            row("Physics download", `compressed (Box3D: ${kb(box3d.zipped ?? box3d.size)})`, phys.map((f) => kb(f.zipped ?? f.size))),
+            row("Physics download", "compressed WebAssembly", phys.map((f) => kb(f.zipped ?? f.size))),
             row("Graphics download", "compressed (JavaScript is in the page)", gfx.map((f) => kb(f.zipped ?? f.size))),
         );
     }
@@ -406,9 +704,9 @@ async function runCompare() {
     let done = 0;
     const tick = () => { run.textContent = `${Math.round((++done / runs) * 100)}% done`; };
 
-    const played = await compare(code.game, code.physics.box3d, 3, tick);
+    const played = await compare(code.game, code.physics.cpp, 3, tick);
     const fell = await comparePhysics(code.physics, code.game.cpp, COLLAPSES.small, 2, tick);
-    const drawn = await compareGraphics(screens, code.game.cpp, code.physics.box3d, 2, tick);
+    const drawn = await compareGraphics(screens, code.game.cpp, code.physics.cpp, 2, tick);
     const mixed = await compareMixes(Object.fromEntries(langs.map((l) => [l, { game: code.game[l], physics: code.physics[l], graphics: screens[l] }])), 2, tick);
 
     while ($("results").children.length > 3) $("results").lastChild.remove();
@@ -420,9 +718,9 @@ async function runCompare() {
     for (const { key, name, unit, note } of MEASURES) {
         if (played.blood[key] !== undefined) add(name, note, played, key, unit); // Missing when this browser's clock is too coarse for it.
     }
-    add("Own physics, collapse", `each step as the small manor comes down (Box3D: ${short(fell.box3d.collapse)} ms)`, fell, "collapse", "ms");
-    add("Own physics, rubble", `each step once it is down (Box3D: ${short(fell.box3d.rubble)} ms)`, fell, "rubble", "ms");
-    add("Own graphics", `one frame, without WebGL's share (JavaScript: ${short(drawn.js.frame * 1000)} µs)`, drawn, "frame", "µs", 1000);
+    add("Physics, collapse", "each step as the small manor comes down", fell, "collapse", "ms");
+    add("Physics, rubble", "each step once it is down", fell, "rubble", "ms");
+    add("Graphics", `one frame, without WebGL's share (JavaScript: ${short(drawn.js.frame * 1000)} µs)`, drawn, "frame", "µs", 1000);
     add("All three", "one step and one frame as the small manor comes down", mixed, "whole", "ms");
     $("results").append(row("Memory", "all three, after that", langs.map((l) => `${(mixed[l].memory / 1048576).toFixed(1)} MB`)));
     $("how").textContent = "Lower is better. At 60 frames a second, a frame has 16.7 ms. ± is how far apart repeats of the same test were, so ignore gaps smaller than that.";
@@ -440,16 +738,25 @@ $("close").addEventListener("click", () => $("compare").close());
 // ---------------------------------------------------------------- go
 
 try {
-    resize();
-    showChoices();
-    webgl = openWebGl(canvas);
-    canvas.addEventListener("webglcontextlost", () => fail(new Error("The browser took back the graphics card.")));
     say("Loading");
-    screen = await graphicsFor(chosen.graphics);
-    await newGame();
+    const first = await createPane(0, PRESETS[0].stack, true);
+    panes.push(first);
+    syncStageLayout();
+    showChoices();
     start();
     requestAnimationFrame(frame);
-    window.bombard = { act: (...a) => player(...a), state: () => game.state(), chosen, busy: () => swapping, replaying: () => script?.length ?? 0, steps: () => steps, audio: () => audio?.state };
+    window.bombard = {
+        act: (...a) => player(...a),
+        state: () => primary().game.state(),
+        get chosen() { return primary().chosen; },
+        busy: () => swapping,
+        replaying: () => script?.length ?? 0,
+        steps: () => steps,
+        audio: () => audio?.state,
+        panes: () => panes.length,
+        setPanes: (n) => setPaneCount(n),
+        paneStates: () => panes.map((p) => ({ chosen: { ...p.chosen }, state: p.game.state() })),
+    };
     for (const [part, choices] of Object.entries(PARTS)) for (const choice of choices) if (choice !== "js") await fetchPart(part, choice); // So that swapping is quick.
     await prepare();
 } catch (e) {

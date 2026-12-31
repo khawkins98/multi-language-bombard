@@ -5,7 +5,7 @@ use crate::shapes::{collide, collide_ground, meet};
 use math::{Quat, Vec3, sin, v3};
 
 pub const STEP: f32 = 1.0 / 60.0;
-pub const SUBSTEPS: usize = 4;
+pub const SUBSTEPS: usize = 6;
 pub const SUB: f32 = STEP / SUBSTEPS as f32;
 pub const PER_SUB: f32 = 1.0 / SUB;
 pub const MARGIN: f32 = 0.008;
@@ -39,9 +39,82 @@ pub struct Body {
     pub island: usize,
     pub load: f32,
     pub strain: f32,
+    pub face_load: [f32; 6],
+    pub face_strain: [f32; 6],
+    pub peak_force: f32,
+    pub peak_along: f32,
+    pub bend_stress: f32,
+    pub bend_along: f32,
+    pub fatigue: f32,
+    pub joint_damage: f32,
     pub axes: Axes,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Aabb {
     pub low: Vec3,
     pub high: Vec3,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct BeamLoad {
+    pub f1: [f32; 8],
+    pub f2: [f32; 8],
+    pub m1: [f32; 8],
+    pub m2: [f32; 8],
+}
+
+pub fn axis_get(v: Vec3, axis: usize) -> f32 {
+    match axis {
+        0 => v.x,
+        1 => v.y,
+        _ => v.z,
+    }
+}
+
+pub fn long_axis(half: Vec3) -> usize {
+    if half.x >= half.y && half.x >= half.z {
+        0
+    } else if half.y >= half.z {
+        1
+    } else {
+        2
+    }
+}
+
+pub fn is_beam(b: &Body) -> bool {
+    if !b.live || b.ball || b.strength <= 0.0 {
+        return false;
+    }
+    let la = long_axis(b.half);
+    let h = axis_get(b.half, la);
+    if h < 0.35 {
+        return false;
+    }
+    let h1 = axis_get(b.half, (la + 1) % 3);
+    let h2 = axis_get(b.half, (la + 2) % 3);
+    h >= 2.2 * most(h1, h2)
+}
+
+fn joint_arms(a_idx: usize, a: &Body, b: &Body, normal_b: Vec3) -> (f32, f32) {
+    let bn = if normal_b.x.abs() > 0.5 {
+        0
+    } else if normal_b.y.abs() > 0.5 {
+        1
+    } else {
+        2
+    };
+    let t1 = (bn + 1) % 3;
+    let t2 = (bn + 2) % 3;
+    let b1 = axis_get(b.half, t1);
+    let b2 = axis_get(b.half, t2);
+    if a_idx == 0 {
+        (most(b1, 0.10), most(b2, 0.10))
+    } else {
+        let d1 = abs_v(a.axes.to_local(b.axes.cols[t1]));
+        let d2 = abs_v(a.axes.to_local(b.axes.cols[t2]));
+        (most(least(d1.dot(a.half), b1), 0.10), most(least(d2.dot(a.half), b2), 0.10))
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -101,10 +174,14 @@ pub struct Joint {
     pub b: usize,
     pub at_a: Vec3,
     pub at_b: Vec3,
+    pub normal_b: Vec3,
+    pub arm1: f32,
+    pub arm2: f32,
     pub rest: Quat,
     pub force: f32,
     pub torque: f32,
     pub turn: f32,
+    pub damage: f32,
     pub bend: f32,
     pub figure: i32,
     pub limp: bool,
@@ -191,6 +268,8 @@ pub struct JointRow {
     pub limp: bool,
     pub push: Vec3,
     pub twist: Vec3,
+    pub push_total: Vec3,
+    pub twist_total: Vec3,
     pub axis: Vec3,
     pub room: f32,
     pub stop_mass: f32,
@@ -212,7 +291,8 @@ fn each_cell(low: Vec3, high: Vec3, mut visit: impl FnMut(usize)) {
     }
 }
 
-fn near(a: &Body, b: &Body) -> bool {
+#[inline(always)]
+fn near(a: Aabb, b: Aabb) -> bool {
     a.low.x <= b.high.x && b.low.x <= a.high.x && a.low.y <= b.high.y && b.low.y <= a.high.y && a.low.z <= b.high.z && b.low.z <= a.high.z
 }
 
@@ -228,6 +308,7 @@ fn run_up(counts: &mut [u32]) -> usize {
 #[derive(Default)]
 pub struct World {
     pub bodies: Vec<Body>,
+    pub aabb: Vec<Aabb>,
     pub motion: Vec<Motion>,
     pub meetings: Vec<Meeting>,
     pub broken: i32,
@@ -251,17 +332,21 @@ pub struct World {
     pub parent: Vec<usize>,
     pub mass: Vec<Mass>,
     pub shift: Vec<Shift>,
+    pub beam_loads: Vec<BeamLoad>,
     pub contacts: Vec<ContactRow>,
     pub points: Vec<PointRow>,
     pub rows: Vec<JointRow>,
+    pub limp: Vec<i32>,
 }
 
 impl World {
     pub fn reset(&mut self) {
         *self = Self::default();
         self.bodies.push(Body { live: true, awake: false, friction: 0.6, axes: axes_of(Quat::default()), ..Body::default() });
+        self.aabb.push(Aabb::default());
         self.motion.push(Motion::default());
         self.mass.push(Mass::default());
+        self.beam_loads.push(BeamLoad::default());
     }
 
     pub fn is_live(&self, i: usize) -> bool {
@@ -278,14 +363,14 @@ impl World {
             abs_v(b.axes.cols[0]) * b.half.x + abs_v(b.axes.cols[1]) * b.half.y + abs_v(b.axes.cols[2]) * b.half.z
         };
         let margin = v3(MARGIN, MARGIN, MARGIN);
-        b.low = b.at - around - margin;
-        b.high = b.at + around + margin;
-        if !b.ball {
-            return;
+        let mut low = b.at - around - margin;
+        let mut high = b.at + around + margin;
+        if b.ball {
+            let path = self.motion[i].v * STEP;
+            low = low + v3(least(path.x, 0.0), least(path.y, 0.0), least(path.z, 0.0));
+            high = high + v3(most(path.x, 0.0), most(path.y, 0.0), most(path.z, 0.0));
         }
-        let path = self.motion[i].v * STEP;
-        b.low = b.low + v3(least(path.x, 0.0), least(path.y, 0.0), least(path.z, 0.0));
-        b.high = b.high + v3(most(path.x, 0.0), most(path.y, 0.0), most(path.z, 0.0));
+        self.aabb[i] = Aabb { low, high };
     }
 
     pub fn add(&mut self, mut b: Body, density: f32, velocity: Vec3) -> i32 {
@@ -309,8 +394,10 @@ impl World {
         b.live = true;
         b.awake = true;
         self.bodies.push(b);
+        self.aabb.push(Aabb::default());
         self.motion.push(Motion { v: velocity, w: Vec3::default() });
         self.mass.push(Mass::default());
+        self.beam_loads.push(BeamLoad::default());
         let idx = self.bodies.len() - 1;
         self.refresh(idx);
         self.grid_fresh = false;
@@ -318,10 +405,66 @@ impl World {
         idx as i32 - 1
     }
 
-    pub fn add_chunk(&mut self, from: usize, offset: Vec3, half: Vec3, density: f32) -> i32 {
+    pub fn add_chunk(&mut self, from: usize, offset: Vec3, half: Vec3, density: f32, strength: f32, spall: f32) -> i32 {
         let whole = self.bodies[from];
-        let v = self.motion[from].v;
-        self.add(Body { at: whole.at + whole.axes.mul_vec(offset), turn: whole.turn, half, friction: 0.6, ..Body::default() }, density, v)
+        let world_off = whole.axes.mul_vec(offset);
+        let mut v = self.motion[from].v + self.motion[from].w.cross(world_off);
+        if spall > 0.0 {
+            let len = length(world_off);
+            if len > 1e-4 {
+                v = v + world_off * (spall / len);
+            }
+        }
+        let w = self.motion[from].w;
+        let s = self.add(Body { at: whole.at + world_off, turn: whole.turn, half, friction: 0.6, strength, ..Body::default() }, density, v);
+        if s >= 0 {
+            self.motion[s as usize + 1].w = w;
+        }
+        s
+    }
+
+    pub fn transfer_joints(&mut self, parent: usize, child0: usize, child1: usize, axis: usize, split_coord: f32) {
+        let p_at = self.bodies[parent].at;
+        let p_axes = self.bodies[parent].axes;
+        let mut changed = false;
+        let mut to_wake = Vec::new();
+        for idx in 0..self.joints.len() {
+            let j = self.joints[idx];
+            if (j.a != parent && j.b != parent) || j.force < 10000.0 {
+                continue;
+            }
+            let on_a = j.a == parent;
+            let at_p = if on_a { j.at_a } else { j.at_b };
+            let target = if axis_get(at_p, axis) < split_coord { child0 } else { child1 };
+            if target == 0 || !self.is_live(target) {
+                continue;
+            }
+            let world_at = p_at + p_axes.mul_vec(at_p);
+            let new_at = self.bodies[target].axes.to_local(world_at - self.bodies[target].at);
+            let (new_a, new_b) = if on_a { (target, j.b) } else { (j.a, target) };
+            let (arm1, arm2) = joint_arms(new_a, &self.bodies[new_a], &self.bodies[new_b], j.normal_b);
+            let jm = &mut self.joints[idx];
+            if on_a {
+                jm.a = target;
+                jm.at_a = new_at;
+            } else {
+                jm.b = target;
+                jm.at_b = new_at;
+            }
+            jm.arm1 = arm1;
+            jm.arm2 = arm2;
+            if new_a > 0 {
+                to_wake.push(new_a);
+            }
+            to_wake.push(new_b);
+            changed = true;
+        }
+        for w in to_wake {
+            self.wake(w);
+        }
+        if changed {
+            self.links_fresh = false;
+        }
     }
 
     pub fn remove(&mut self, i: usize) {
@@ -339,15 +482,31 @@ impl World {
             panic!();
         }
         let (p, q) = (self.bodies[a], self.bodies[b]);
+        let at_b = q.axes.to_local(at - q.at);
+        let ux = at_b.x.abs() / most(q.half.x, 1e-4);
+        let uy = at_b.y.abs() / most(q.half.y, 1e-4);
+        let uz = at_b.z.abs() / most(q.half.z, 1e-4);
+        let normal_b = if uy >= ux && uy >= uz {
+            v3(0.0, if at_b.y < 0.0 { 1.0 } else { -1.0 }, 0.0)
+        } else if ux >= uz {
+            v3(if at_b.x < 0.0 { 1.0 } else { -1.0 }, 0.0, 0.0)
+        } else {
+            v3(0.0, 0.0, if at_b.z < 0.0 { 1.0 } else { -1.0 })
+        };
+        let (arm1, arm2) = joint_arms(a, &p, &q, normal_b);
         self.joints.push(Joint {
             a,
             b,
             at_a: p.axes.to_local(at - p.at),
-            at_b: q.axes.to_local(at - q.at),
+            at_b,
+            normal_b,
+            arm1,
+            arm2,
             rest: mul_quat(reversed(p.turn), q.turn),
             force,
             torque,
             turn,
+            damage: 0.0,
             bend: 2.0 * sin(bend * 0.5),
             figure,
             limp: false,
@@ -417,13 +576,13 @@ impl World {
         self.cells.resize(CELLS + 1, 0);
         for i in 1..self.bodies.len() {
             if self.bodies[i].live {
-                each_cell(self.bodies[i].low, self.bodies[i].high, |c| self.cells[c] += 1);
+                each_cell(self.aabb[i].low, self.aabb[i].high, |c| self.cells[c] += 1);
             }
         }
         self.cell_parts.resize(run_up(&mut self.cells), 0);
         for i in (1..self.bodies.len()).rev() {
             if self.bodies[i].live {
-                each_cell(self.bodies[i].low, self.bodies[i].high, |c| {
+                each_cell(self.aabb[i].low, self.aabb[i].high, |c| {
                     self.cells[c] -= 1;
                     self.cell_parts[self.cells[c] as usize] = i as u32;
                 });
@@ -456,7 +615,8 @@ impl World {
         self.link_partners();
         self.contacts.clear();
         self.points.clear();
-        self.rank.resize(self.bodies.len(), 0);
+        self.rank.fill(usize::MAX);
+        self.rank.resize(self.bodies.len(), usize::MAX);
         for (k, &i) in self.awake_list.iter().enumerate() {
             self.rank[i] = k;
         }
@@ -477,14 +637,15 @@ impl World {
         }
     }
 
-    fn find_touch(&self, a: usize, b: usize) -> Option<Touch> {
+    #[inline(always)]
+    fn find_touch(&self, a: usize, b: usize) -> Option<usize> {
         let mut t = self.first_touch[b];
         while t >= 0 {
-            let touch = self.touches[t as usize];
-            if touch.a == a {
-                return Some(touch);
+            let idx = t as usize;
+            if self.touches[idx].a == a {
+                return Some(idx);
             }
-            t = self.next_touch[t as usize];
+            t = self.next_touch[idx];
         }
         None
     }
@@ -496,18 +657,20 @@ impl World {
             self.seen[self.link_parts[k as usize] as usize] = rank;
         }
         let mut found = Manifold::default();
-        if self.seen[0] != rank && collide_ground(&self.bodies[i], self.motion[i].v, &mut found) {
+        let bi_aabb = self.aabb[i];
+        if self.seen[0] != rank && collide_ground(&self.bodies[i], bi_aabb.low.y, self.motion[i].v, &mut found) {
             let old = self.find_touch(0, i);
-            self.touch(0, i, old.as_ref(), &found);
+            self.touch(0, i, old, &found);
         }
-        let (low, high) = (self.bodies[i].low, self.bodies[i].high);
-        let (yc0, yc1) = (cell(low.y), cell(high.y));
-        let (zc0, zc1) = (cell(low.z), cell(high.z));
-        let (xc0, xc1) = (cell(low.x), cell(high.x));
+        let (yc0, yc1) = (cell(bi_aabb.low.y), cell(bi_aabb.high.y));
+        let (zc0, zc1) = (cell(bi_aabb.low.z), cell(bi_aabb.high.z));
+        let (xc0, xc1) = (cell(bi_aabb.low.x), cell(bi_aabb.high.x));
         for y in yc0..=yc1 {
+            let y_off = (y & (UP - 1)) * (ACROSS * ACROSS);
             for z in zc0..=zc1 {
+                let yz_off = y_off + (z & (ACROSS - 1)) * ACROSS;
                 for x in xc0..=xc1 {
-                    let c = ((x & (ACROSS - 1)) + (z & (ACROSS - 1)) * ACROSS + (y & (UP - 1)) * (ACROSS * ACROSS)) as usize;
+                    let c = (yz_off + (x & (ACROSS - 1))) as usize;
                     let (start, end) = (self.cells[c] as usize, self.cells[c + 1] as usize);
                     for k in start..end {
                         let j = self.cell_parts[k] as usize;
@@ -515,18 +678,18 @@ impl World {
                             continue;
                         }
                         self.seen[j] = rank;
-                        if (self.bodies[j].awake && self.rank[j] < rank) || !near(&self.bodies[i], &self.bodies[j]) {
+                        if self.rank[j] < rank || !near(bi_aabb, self.aabb[j]) {
                             continue;
                         }
                         let (a, b) = (i.min(j), i.max(j));
                         let old = self.find_touch(a, b);
-                        let hint = old.map_or(-1, |t| t.axis);
+                        let hint = old.map_or(-1, |idx| self.touches[idx].axis);
                         let approach = (self.motion[b].v - self.motion[a].v) * STEP;
                         if !collide(&self.bodies[a], &self.bodies[b], approach, hint, &mut found) {
                             continue;
                         }
                         self.wake(j);
-                        self.touch(a, b, old.as_ref(), &found);
+                        self.touch(a, b, old, &found);
                     }
                 }
             }
@@ -566,7 +729,7 @@ impl World {
             return;
         }
         let island = self.bodies[i].island;
-        self.rank.resize(self.bodies.len(), 0);
+        self.rank.resize(self.bodies.len(), usize::MAX);
         self.first_touch.resize(self.bodies.len(), -1);
         for k in 1..self.bodies.len() {
             let b = &mut self.bodies[k];
@@ -578,17 +741,21 @@ impl World {
             self.rank[k] = self.awake_list.len();
             self.awake_list.push(k);
         }
-        let mut kept = Vec::new();
-        for t in self.resting.drain(..) {
+        let mut write = 0;
+        for read in 0..self.resting.len() {
+            let t = self.resting[read];
             if !self.bodies[t.b].awake {
-                kept.push(t);
+                if read != write {
+                    self.resting[write] = t;
+                }
+                write += 1;
             } else {
                 self.touches.push(t);
                 self.next_touch.push(self.first_touch[t.b]);
                 self.first_touch[t.b] = self.next_touch.len() as i32 - 1;
             }
         }
-        self.resting = kept;
+        self.resting.truncate(write);
     }
 
     fn root(parent: &mut [usize], mut i: usize) -> usize {
@@ -637,14 +804,18 @@ impl World {
             self.bodies[i].island = r;
             self.motion[i] = Motion::default();
         }
-        let mut kept = Vec::new();
-        for t in self.touches.drain(..) {
+        let mut write = 0;
+        for read in 0..self.touches.len() {
+            let t = self.touches[read];
             if self.bodies[t.b].awake {
-                kept.push(t);
+                if read != write {
+                    self.touches[write] = t;
+                }
+                write += 1;
             } else {
                 self.resting.push(t);
             }
         }
-        self.touches = kept;
+        self.touches.truncate(write);
     }
 }

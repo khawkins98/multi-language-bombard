@@ -29,7 +29,7 @@ pub struct MaterialSpec {
 impl Material {
     pub fn spec(self) -> MaterialSpec {
         let (density, friction, strength, shade, look) = match self {
-            Material::Timber => (600.0, 0.5, 400000.0, 0.62, Look::Timber),
+            Material::Timber => (600.0, 0.5, 200000.0, 0.62, Look::Timber),
             Material::Cart => (333.0, 0.6, 400000.0, 0.42, Look::Cart),
             Material::Brick => (1800.0, 0.7, 150000.0, 0.7, Look::Brick),
             Material::Glass => (1000.0, 0.4, 5000.0, 0.8, Look::Glass),
@@ -95,6 +95,7 @@ pub struct Part {
     pub live: bool,
     /// A shot that has already done its damage.
     pub spent: bool,
+    pub generation: u8,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -139,13 +140,16 @@ pub struct Game {
     pub cracked: u32,
     start_total: f32,
     pub score: f32,
+    pub eye: Vec3,
     pub yaw: f32,
     pub pitch: f32,
     pub kick: f32,
     pub ring: Vec3,
 }
 
-pub const EYE: Vec3 = v3(0.0, 2.5, 30.0);
+const EYE: Vec3 = v3(0.0, 2.5, 30.0);
+const MOVE_STEP: f32 = 0.2;
+const MOVE_LIMIT: f32 = 60.0;
 const SETTLE_STEPS: u32 = 150;
 const ENDING_STEPS: u32 = 400;
 const RELOAD_STEPS: u32 = 60;
@@ -162,7 +166,7 @@ const SPREAD: f32 = 4.0;
 
 impl Game {
     pub fn new() -> Game {
-        Game { pitch: 0.06, ..Game::default() }
+        Game { eye: EYE, pitch: 0.06, ..Game::default() }
     }
 
     pub fn start(&mut self, level: Level, free_play: bool) {
@@ -191,7 +195,7 @@ impl Game {
         // A small repeatable variation, so neighbouring pieces read as separate.
         let shade = m.shade + (slot * 37 % 11) as f32 * 0.012;
         let mass = if material == Material::Dummy { 0.0 } else { 8.0 * half.x * half.y * half.z * m.density };
-        self.parts.push(Part { half, mass, shade, material, look: m.look, live: true, spent: false });
+        self.parts.push(Part { half, mass, shade, material, look: m.look, live: true, spent: false, generation: 0 });
         slot
     }
 
@@ -208,7 +212,7 @@ impl Game {
     }
 
     pub fn barrel_base(&self) -> Vec3 {
-        v3(EYE.x + sin(self.yaw) * 2.4, EYE.y - 1.4, EYE.z - cos(self.yaw) * 2.4)
+        v3(self.eye.x + sin(self.yaw) * 2.4, self.eye.y - 1.4, self.eye.z - cos(self.yaw) * 2.4)
     }
 
     fn muzzle(&self) -> Vec3 {
@@ -236,15 +240,36 @@ impl Game {
     }
 
     pub fn turn(&mut self, dx: f32, dy: f32) {
-        self.yaw = (self.yaw + dx).clamp(-0.95, 0.95);
+        self.yaw += dx;
+        while self.yaw > std::f32::consts::PI {
+            self.yaw -= std::f32::consts::TAU;
+        }
+        while self.yaw < -std::f32::consts::PI {
+            self.yaw += std::f32::consts::TAU;
+        }
         self.pitch = (self.pitch + dy).clamp(-0.08, 0.75);
+        self.move_ring();
+    }
+
+    pub fn move_by(&mut self, forward: f32, right: f32) {
+        let len_sq = forward * forward + right * right;
+        if len_sq == 0.0 {
+            return;
+        }
+        let scale = if len_sq > 1.0 { 1.0 / len_sq.sqrt() } else { 1.0 };
+        let step = MOVE_STEP * scale;
+        let f = forward * step;
+        let r = right * step;
+        let (sy, cy) = (sin(self.yaw), cos(self.yaw));
+        self.eye.x = ((self.eye.x + sy * f) + cy * r).clamp(-MOVE_LIMIT, MOVE_LIMIT);
+        self.eye.z = ((self.eye.z - cy * f) + sy * r).clamp(-MOVE_LIMIT, MOVE_LIMIT);
         self.move_ring();
     }
 
     /// Points the cannon so a shot passes through a target, allowing for the drop.
     pub fn aim_at(&mut self, target: Vec3) {
         let speed = self.picked.spec().speed;
-        self.yaw = atan2(target.x - EYE.x, EYE.z - target.z);
+        self.yaw = atan2(target.x - self.eye.x, self.eye.z - target.z);
         for _ in 0..4 {
             let d = target - self.muzzle();
             let flat = (d.x * d.x + d.z * d.z).sqrt();
@@ -288,6 +313,7 @@ impl Game {
                 look: Look::Shot,
                 live: true,
                 spent: false,
+                generation: 0,
             });
         }
         self.reload = RELOAD_STEPS;
@@ -307,12 +333,12 @@ impl Game {
     // ------------------------------------------------------------ damage
 
     /// Adds a smaller piece of a part, if there is room for it.
-    fn add_chunk(&mut self, slot: Slot, at: Vec3, half: Vec3) {
+    fn add_chunk(&mut self, slot: Slot, at: Vec3, half: Vec3, spall: f32) {
         let part = self.parts[slot];
         let density = part.material.spec().density;
-        if phys::chunk(slot, at, half, density).is_some() {
+        if phys::chunk(slot, at, half, density, 0.0, spall).is_some() {
             let mass = 8.0 * half.x * half.y * half.z * density;
-            self.parts.push(Part { half, mass, material: Material::Rubble, ..part });
+            self.parts.push(Part { half, mass, material: Material::Rubble, generation: 2, ..part });
         }
     }
 
@@ -322,7 +348,7 @@ impl Game {
     }
 
     /// Swaps a part for a grid of smaller pieces of itself.
-    fn split(&mut self, slot: Slot, [nx, ny, nz]: [i32; 3]) {
+    fn split(&mut self, slot: Slot, [nx, ny, nz]: [i32; 3], spall: f32) {
         let whole = self.parts[slot].half;
         let half = v3(whole.x / nx as f32, whole.y / ny as f32, whole.z / nz as f32);
         let small = half * 0.96; // A little space, so the pieces do not start out pressed together.
@@ -330,7 +356,7 @@ impl Game {
             for y in 0..ny {
                 for z in 0..nz {
                     let at = |i: i32, n: i32, half: f32| (2 * i + 1 - n) as f32 * half;
-                    self.add_chunk(slot, v3(at(x, nx, half.x), at(y, ny, half.y), at(z, nz, half.z)), small);
+                    self.add_chunk(slot, v3(at(x, nx, half.x), at(y, ny, half.y), at(z, nz, half.z)), small, spall);
                 }
             }
         }
@@ -340,7 +366,47 @@ impl Game {
     /// Breaks a brick or a pane in two along its length, and into this many layers.
     fn halve(&mut self, slot: Slot, layers: i32) {
         let half = self.parts[slot].half;
-        self.split(slot, if half.x > half.z { [2, layers, 1] } else { [1, layers, 2] });
+        self.split(slot, if half.x > half.z { [2, layers, 1] } else { [1, layers, 2] }, 0.0);
+    }
+
+    /// Splits a brick, stone or beam at normalized position `t` in `[-0.6, 0.6]` along `axis`.
+    fn split_at(&mut self, slot: Slot, axis: usize, t: f32, transfer_joints: bool) {
+        let part = self.parts[slot];
+        let whole = part.half;
+        let full = axis_get(whole, axis);
+        let halves = [0.5 * (1.0 + t) * full, 0.5 * (1.0 - t) * full];
+        let offsets = [0.5 * (t - 1.0) * full, 0.5 * (t + 1.0) * full];
+        let m = part.material.spec();
+        let allow_resplit = transfer_joints && (part.generation + 1 < 2) && (self.parts.len() < 10000);
+        let mut children: [Option<Slot>; 2] = [None, None];
+        for k in 0..2 {
+            let mut offset = Vec3::default();
+            axis_set(&mut offset, axis, offsets[k]);
+            let mut half_k = whole;
+            axis_set(&mut half_k, axis, halves[k]);
+            let small = half_k * 0.96;
+            let child_h = small.x.max(small.y.max(small.z));
+            let keep_mat = allow_resplit && child_h >= 0.35;
+            let strength = if keep_mat { m.strength } else { 0.0 };
+            if let Some(child) = phys::chunk(slot, offset, small, m.density, strength, 0.0) {
+                let mass = 8.0 * small.x * small.y * small.z * m.density;
+                self.parts.push(Part {
+                    half: small,
+                    mass,
+                    shade: part.shade,
+                    material: if keep_mat { part.material } else { Material::Rubble },
+                    look: part.look,
+                    live: true,
+                    spent: false,
+                    generation: if keep_mat { part.generation + 1 } else { 2 },
+                });
+                children[k] = Some(child);
+            }
+        }
+        if transfer_joints {
+            phys::transfer_joints(slot, children[0], children[1], axis, t * full);
+        }
+        self.remove(slot);
     }
 
     /// Breaks each stone block or brick near a point.
@@ -359,7 +425,7 @@ impl Game {
                 self.halve(slot, 1);
             } else {
                 for (x, y) in [(-0.11, -0.11), (0.11, -0.11), (-0.11, 0.11), (0.11, 0.11)] {
-                    self.add_chunk(slot, v3(x, y, 0.0), v3(0.1, 0.1, 0.1));
+                    self.add_chunk(slot, v3(x, y, 0.0), v3(0.1, 0.1, 0.1), 0.0);
                 }
                 self.remove(slot);
             }
@@ -395,27 +461,67 @@ impl Game {
         }
     }
 
-    /// Glass shatters and bricks break in two when the load on them passes their strength.
+    /// Glass shatters, brick and stone crush or split, and long beams snap when overloaded.
     fn take_crushed(&mut self) {
-        let mut buffer = [0.0; 256];
-        let (mut panes, mut last) = (0, Vec3::default());
-        for slot in phys::crushed(&mut buffer) {
+        let mut buffer = [phys::Crushed::default(); 256];
+        let (mut panes, mut last_glass) = (0, Vec3::default());
+        let (mut beams, mut last_beam) = (0, Vec3::default());
+        let (mut masonry, mut last_masonry) = (0, Vec3::default());
+        for record in phys::crushed(&mut buffer) {
+            let slot = record.slot();
             let part = self.parts[slot];
+            if !part.live {
+                continue;
+            }
             match part.material {
-                Material::Glass if part.live => {
+                Material::Glass => {
                     self.halve(slot, 3);
                     panes += 1;
-                    last = self.poses[slot].at;
+                    last_glass = self.poses[slot].at;
                 }
-                Material::Brick if part.live => {
-                    self.halve(slot, 1);
-                    self.cracked += 1;
+                Material::Brick | Material::Stone => {
+                    let h = part.half;
+                    let axis = long_axis(h);
+                    if record.mode > 0.5 && self.parts.len() < 10000 {
+                        let min_axis = if h.x <= h.y && h.x <= h.z {
+                            0
+                        } else if h.y <= h.z {
+                            1
+                        } else {
+                            2
+                        };
+                        let grid =
+                            [if min_axis == 0 { 1 } else { 2 }, if min_axis == 1 { 1 } else { 2 }, if min_axis == 2 { 1 } else { 2 }];
+                        self.split(slot, grid, 1.8);
+                        self.cracked += 1;
+                        masonry += 1;
+                        last_masonry = self.poses[slot].at;
+                    } else if axis_get(h, axis) >= 0.2 {
+                        self.split_at(slot, axis, record.split_along, true);
+                        self.cracked += 1;
+                        masonry += 1;
+                        last_masonry = self.poses[slot].at;
+                    }
+                }
+                Material::Timber => {
+                    let axis = long_axis(part.half);
+                    if axis_get(part.half, axis) >= 0.35 {
+                        self.split_at(slot, axis, record.split_along, true);
+                        beams += 1;
+                        last_beam = self.poses[slot].at;
+                    }
                 }
                 _ => {}
             }
         }
         if panes > 0 {
-            play(Sound::Glass, 3000.0 * panes as f32, last);
+            play(Sound::Glass, 3000.0 * panes as f32, last_glass);
+        }
+        if beams > 0 {
+            play(Sound::Snap, 5000.0 * beams as f32, last_beam);
+        }
+        if masonry > 0 {
+            play(Sound::Crack, 12000.0 * masonry as f32, last_masonry);
         }
     }
 
@@ -498,5 +604,31 @@ impl Game {
             phase @ (Phase::Playing | Phase::Finished) => phase,
         };
         self.move_ring();
+    }
+}
+
+fn long_axis(half: Vec3) -> usize {
+    if half.x >= half.y && half.x >= half.z {
+        0
+    } else if half.y >= half.z {
+        1
+    } else {
+        2
+    }
+}
+
+fn axis_get(v: Vec3, axis: usize) -> f32 {
+    match axis {
+        0 => v.x,
+        1 => v.y,
+        _ => v.z,
+    }
+}
+
+fn axis_set(v: &mut Vec3, axis: usize, val: f32) {
+    match axis {
+        0 => v.x = val,
+        1 => v.y = val,
+        _ => v.z = val,
     }
 }

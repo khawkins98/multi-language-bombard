@@ -43,8 +43,8 @@ async function physics({ play, stages }) {
 
 const SECTIONS = {
     async game() {
-        const results = await compare(code.game, code.physics.box3d, rounds, pass, clock);
-        head("Game, on Box3D", PARTS.game);
+        const results = await compare(code.game, code.physics.cpp, rounds, pass, clock);
+        head("Game, on C++ physics", PARTS.game);
         for (const { key, name, unit } of MEASURES) row(`${name}, ${unit}`, figures(results, PARTS.game, key));
         row("Compressed, KB", kilobytes("game", PARTS.game));
     },
@@ -57,7 +57,7 @@ const SECTIONS = {
         await physics(COLLAPSES.great);
     },
     async graphics() {
-        const results = await compareGraphics(screens, code.game.cpp, code.physics.box3d, rounds, pass, clock);
+        const results = await compareGraphics(screens, code.game.cpp, code.physics.cpp, rounds, pass, clock);
         head(`Graphics, ${results.js.parts.toLocaleString("en")} things, without WebGL's share`, PARTS.graphics);
         row("Frame, µs", figures(results, PARTS.graphics, "frame", 1000));
         row("Compressed, KB", kilobytes("graphics", PARTS.graphics));

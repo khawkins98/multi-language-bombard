@@ -47,6 +47,8 @@ EXPORT(game_draw) void game_draw(std::uint64_t h, int stress) { app(h).drawing.d
 
 EXPORT(game_turn) void game_turn(std::uint64_t h, float dx, float dy) { app(h).game.turn(dx, dy); }
 
+EXPORT(game_move) void game_move(std::uint64_t h, float forward, float right) { app(h).game.move(forward, right); }
+
 EXPORT(game_aim_at) void game_aim_at(std::uint64_t h, float x, float y, float z) { app(h).game.aim_at({x, y, z}); }
 
 EXPORT(game_pick) void game_pick(std::uint64_t h, int shot) { app(h).game.pick(shot_from(shot)); }
@@ -71,6 +73,11 @@ EXPORT(game_read) float game_read(std::uint64_t h, int what) {
         case 12: return game.ring.z;
         case 13: return static_cast<float>(game.dummies.size());
         case 14: return static_cast<float>(game.dummies_down());
+        case 15: return game.eye.x;
+        case 16: return game.eye.y;
+        case 17: return game.eye.z;
+        case 18: return game.yaw;
+        case 19: return game.pitch;
         default: return 0;
     }
 }

@@ -28,7 +28,7 @@ export const COLLAPSES = {
 };
 
 export const MEASURES = [
-    { key: "whole", name: "Whole game", unit: "ms", note: "each step of a siege on Box3D, nearly all of it physics" },
+    { key: "whole", name: "Whole game", unit: "ms", note: "each step of a siege, nearly all of it physics" },
     { key: "physics", name: "Physics", unit: "ms", note: "the shared part of that" },
     { key: "rules", name: "Rules", unit: "µs", note: "one tick at rest, mostly spent asking the shared physics" },
     { key: "draw", name: "Drawing list", unit: "µs", note: "one frame, nearly all of it the language's own work" },

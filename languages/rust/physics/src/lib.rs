@@ -6,6 +6,7 @@ mod solver;
 mod world;
 
 use math::{Quat, Vec3, v3};
+use matrix::most;
 use std::cell::RefCell;
 use std::cmp::Ordering;
 use world::{Body, Meeting, World};
@@ -108,10 +109,39 @@ extern "C" fn phys_box(
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn phys_chunk(h: u64, from: i32, ox: f32, oy: f32, oz: f32, hx: f32, hy: f32, hz: f32, density: f32) -> i32 {
+extern "C" fn phys_chunk(
+    h: u64,
+    from: i32,
+    ox: f32,
+    oy: f32,
+    oz: f32,
+    hx: f32,
+    hy: f32,
+    hz: f32,
+    density: f32,
+    strength: f32,
+    spall: f32,
+) -> i32 {
     with(h, |p| {
-        if from >= 0 && p.world.is_live(body(from)) { p.world.add_chunk(body(from), v3(ox, oy, oz), v3(hx, hy, hz), density) } else { -1 }
+        if from >= 0 && p.world.is_live(body(from)) {
+            p.world.add_chunk(body(from), v3(ox, oy, oz), v3(hx, hy, hz), density, strength, spall)
+        } else {
+            -1
+        }
     })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn phys_transfer_joints(h: u64, parent: i32, child0: i32, child1: i32, axis: i32, split_coord: f32) {
+    with(h, |p| {
+        if parent < 0 || !p.world.is_live(body(parent)) {
+            return;
+        }
+        let c0 = if child0 >= 0 { body(child0) } else { 0 };
+        let c1 = if child1 >= 0 { body(child1) } else { 0 };
+        let ax = axis.clamp(0, 2) as usize;
+        p.world.transfer_joints(body(parent), c0, c1, ax, split_coord);
+    });
 }
 
 #[unsafe(no_mangle)]
@@ -221,48 +251,68 @@ extern "C" fn phys_snapped(h: u64) -> i32 {
 #[unsafe(no_mangle)]
 extern "C" fn phys_crushed(h: u64) -> i32 {
     with(h, |p| {
+        let mut n = 0;
         for i in 1..p.world.bodies.len() {
-            if p.world.held || p.out.len() >= MAX_REPORTS {
+            if p.world.held || n >= MAX_REPORTS {
                 break;
             }
             let b = &p.world.bodies[i];
-            if b.live && b.awake && b.strength > 0.0 && b.load > b.strength {
-                p.out.push(slot(i));
+            if b.live && b.awake && b.strength > 0.0 {
+                let health = most(1.0 - b.fatigue, 0.05);
+                let eff_crush = (b.load / b.strength) / health;
+                let eff_flex = b.bend_stress / health;
+                if eff_crush >= 1.0 || eff_flex >= 1.0 || b.fatigue >= 1.0 {
+                    let compress = eff_crush >= eff_flex;
+                    p.out.push(slot(i));
+                    p.out.push(if compress { b.peak_along } else { b.bend_along });
+                    p.out.push(if compress { 1.0 } else { 0.0 });
+                    n += 1;
+                }
             }
         }
-        let n = p.out.len() as i32;
-        p.send(n)
+        p.send(n as i32)
     })
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn phys_poses(h: u64) -> i32 {
     with(h, |p| {
-        for i in 1..p.world.bodies.len() {
-            let (at, turn) = (p.world.bodies[i].at, p.world.bodies[i].turn);
-            p.put(at);
-            p.out.extend_from_slice(&[turn.x, turn.y, turn.z, turn.w]);
+        let count = p.world.bodies.len() - 1;
+        p.out.reserve(count * 7);
+        for b in &p.world.bodies[1..] {
+            p.out.extend_from_slice(&[b.at.x, b.at.y, b.at.z, b.turn.x, b.turn.y, b.turn.z, b.turn.w]);
         }
-        let n = p.world.bodies.len() as i32 - 1;
-        p.send(n)
+        p.send(count as i32)
     })
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn phys_stress(h: u64) -> i32 {
     with(h, |p| {
-        for i in 1..p.world.bodies.len() {
-            let b = &p.world.bodies[i];
-            let s = if !b.live {
-                0.0
+        let count = p.world.bodies.len() - 1;
+        p.out.reserve(count * 8);
+        for b in &p.world.bodies[1..] {
+            if !b.live {
+                p.out.extend_from_slice(&[0.0; 8]);
             } else {
-                let c = if b.strength > 0.0 { b.load / b.strength } else { 0.0 };
-                if c > b.strain { c } else { b.strain }
-            };
-            p.out.push(s);
+                let health = most(1.0 - b.fatigue, 0.05);
+                let s = |k: usize| {
+                    let c = if b.strength > 0.0 { (b.face_load[k] / b.strength) / health } else { 0.0 };
+                    most(c, b.face_strain[k])
+                };
+                p.out.extend_from_slice(&[
+                    s(0),
+                    s(1),
+                    s(2),
+                    s(3),
+                    s(4),
+                    s(5),
+                    if b.strength > 0.0 { b.bend_stress / health } else { 0.0 },
+                    most(b.joint_damage, b.fatigue),
+                ]);
+            }
         }
-        let n = p.world.bodies.len() as i32 - 1;
-        p.send(n)
+        p.send(count as i32)
     })
 }
 

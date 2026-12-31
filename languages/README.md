@@ -1,18 +1,24 @@
 # One game in Blood, C++ and Rust
 
 A small cannon game, written three times to see how the languages compare on code size,
-upkeep and speed. Its parts can be swapped while you play: choose the language that runs the
-game, and what runs the physics and the graphics. Given the same shots on the same physics,
-all three languages produce the same numbers to the last bit.
+upkeep and speed. Switch between full-stack presets or open the custom matrix to swap the
+game, physics and graphics independently while you play, or open 2-to-4-way split screen to
+run stacks side by side from the same controls (drag or arrows to aim, WASD to move,
+right-click or Space to fire, scroll wheel to change shot, and a stress view showing local
+face loads, mid-span bending and fatigue damage). The solver models Mohr-Coulomb mortar
+joints with progressive fatigue, internal beam bending and shear fracture, compressive
+masonry shattering with outward spalling, and structural joint transfer onto split halves.
+Given the same shots and movement on the same physics, all three languages produce the same
+numbers to the last bit.
 
 ## Run it
 
-You need Node 24, Git, CMake, curl, [Emscripten](https://emscripten.org/) 5.0.7 in
+You need Node 24, Git, curl, [Emscripten](https://emscripten.org/) 5.0.7 in
 `~/emsdk` (or set `EMSDK`), and Rust 1.94 with its `wasm32-unknown-unknown` target.
 Blood comes ready-built for Apple silicon Macs and for Linux.
 
 ```sh
-languages/tools/setup.sh           # once: fetches Blood and Box3D into .tools/
+languages/tools/setup.sh           # once: fetches Blood into .tools/
 languages/tools/build.sh           # or name some: build.sh blood rust
 node languages/tools/serve.mjs     # prints the address for this Mac and for phones on its Wi-Fi
 ```
@@ -34,7 +40,6 @@ To use your own sounds, put the files in `web/` and name them at the top of
 | Folder | What is in it |
 | --- | --- |
 | `blood/`, `cpp/`, `rust/` | One folder for each part written in that language, and shared maths |
-| `box3d/` | The physics part built on Box3D |
 | `web/` | The page, the JavaScript graphics, shaders, sound and benchmark |
 | `tools/` | Setup, build, checks and timings |
 
@@ -47,31 +52,48 @@ every push to `main`, or when someone starts it by hand.
 many small lists makes the JavaScript graphics take twice as long. One build setting makes
 the C++ version take three times the memory.
 
+### Scorecard and verdict (2026-12-31)
+
+After a fair optimization pass with bounds and overflow checks kept on in every build, all
+three compiled stacks finish within 3% of one another on the full small manor (`4.73 ms`
+C++, `4.85 ms` Rust, `4.86 ms` Blood on Apple M5). Overall fit for Bombard's full game,
+scored out of 10 from measured evidence in this repository:
+
+- **Rust 1.94 (9.2 / 10):** 9.5 performance, 8.5 developer ergonomics, 9.5 AI ergonomics.
+  Fastest graphics (`32.6 µs`) and game draw (`44.9 µs`), within 2% to 5% of C++ on
+  isolated physics, zero `unsafe` and the strongest compiler and lint safety net.
+- **C++23 / Emscripten 5.0.7 (8.3 / 10):** 9.5 performance, 7.5 developer ergonomics,
+  8.0 AI ergonomics. Fastest isolated physics, shortest code (`2,967` lines) and smallest
+  compressed WebAssembly (`62 KB`), but safety depends on manual hardening flags and
+  static checking missed a latent vector reallocation hazard.
+- **Blood 0.0.28 (7.0 / 10):** 8.5 performance, 6.0 developer ergonomics, 6.5 AI
+  ergonomics. Within 3% of C++ full-stack and 2.6x faster on graphics (`44.7 µs`) once
+  hot-loop copies and per-step allocations are removed, at the cost of extra slice
+  hoisting (`+188` physics lines) and larger WebAssembly (`88 KB`).
+
+**Blood maturity caveat:** Blood is still pre-1.0 (`0.0.28`), lacks `&mut T` element
+borrows, `Vec::resize`/`fill` and mature IDE tooling, and changes weekly. Treat these
+scores as a dated snapshot that will be rerun in a few months as Blood evolves.
+
+See [EVALUATION.md](EVALUATION.md) for the full scorecard justification, before-and-after
+benchmark tables, iPhone 13 mini Safari notes, WebAssembly disassembly and the
+step-by-step rerun methodology.
+
 ### Speed
 
-**Speed is not a reason to choose between them here.** Physics takes nearly all the time.
-C++ and Rust are level at it. Blood is slower on every building, by little on the small ones
-and by about 40% on the great manor. Our engines keep up with Box3D while walls are still
-joined; in loose rubble Box3D takes about a quarter less time.
+**Speed is not a reason to choose between the three languages here.** Physics takes nearly
+all the time, driven by the 6-substep solver, Mohr-Coulomb mortar checks, progressive
+fatigue and beam bending evaluation. Nearly all of Blood's earlier 30% to 40% physics gap
+and 2x graphics gap came from how the first Blood port was written (whole-struct write-backs,
+per-step buffer allocations and bare `Vec` copy-on-write checks) rather than the compiler.
 
-| Milliseconds, lower is better | Blood | C++ | Rust | For comparison |
-| --- | ---: | ---: | ---: | ---: |
-| Physics, small manor coming down | 1.6 | 1.5 | 1.4 | Box3D 1.5 |
-| Physics, its rubble | 2.5 | 2.2 | 2.1 | Box3D 1.7 |
-| Physics, manor coming down | 7.5 | 7.1 | 7.1 | Box3D 7.3 |
-| Physics, great manor coming down | 12 | 8.7 | 8.3 | Box3D 13 |
-| Game, listing what to draw | 0.008 | 0.011 | 0.009 | |
-| Graphics, one frame | 0.039 | 0.021 | 0.016 | JavaScript 0.062 |
-| All three, small manor coming down | 1.7 | 1.4 | 1.4 | |
-| Memory for all three, small manor | 7.3 MB | 8.3 MB | 7.4 MB | |
-| Download for all three, compressed | 83 KB | 57 KB | 65 KB | Box3D alone 216 KB |
-
-At 60 frames a second, a frame has 16.7 ms. The great manor uses half of that or more on a
-fast laptop, so on a slower device it plays in slow motion.
-
-The times are from `bench.mjs` in Node 24 on an Apple M5, the fastest of 5 to 20 rounds while
-the computer was also doing other work. Repeats mostly agree within 20%, so ignore smaller
-gaps in the physics. The graphics repeat within 1%.
+On an Apple M5 in Node 24 (`bench.mjs`, 4 rounds uncontested), C++ leads isolated physics
+by a narrow margin, Rust sits within 2% to 5% of C++, and Blood sits within 8% to 9% of
+C++ (3% to 6% of Rust). At 60 frames a second (16.7 ms per frame), the great manor now
+fits inside one frame in all three languages on a fast laptop (`14.8` to `16.0 ms`),
+though slower devices still play it in slow motion. See
+[before-and-after timings](EVALUATION.md#before-and-after-timings) for every measurement,
+memory figure and compressed download size.
 
 ### Code
 
@@ -81,14 +103,16 @@ strings, so they do not depend on line breaks.
 | Part | Blood | C++ | Rust |
 | --- | ---: | ---: | ---: |
 | Shared maths | 38 / 343 | 40 / 338 | 95 / 390 |
-| Game | 743 / 4,925 | 761 / 4,744 | 910 / 4,661 |
-| Physics | 1,445 / 8,457 | 1,030 / 7,153 | 1,575 / 7,983 |
-| Graphics | 411 / 2,455 | 373 / 2,179 | 451 / 2,197 |
-| Code to reach the other parts | 322 / 1,855 | 243 / 1,586 | 529 / 2,252 |
-| **All** | **2,959 / 18,035** | **2,447 / 16,000** | **3,560 / 17,483** |
+| Game | 857 / 5,571 | 841 / 5,293 | 1,045 / 5,273 |
+| Physics | 1,946 / 10,975 | 1,353 / 9,065 | 1,988 / 9,897 |
+| Graphics | 417 / 2,445 | 392 / 2,225 | 448 / 2,140 |
+| Code to reach the other parts | 376 / 2,123 | 341 / 2,068 | 629 / 2,579 |
+| **All** | **3,634 / 21,457** | **2,967 / 18,989** | **4,205 / 20,279** |
 
 Blood has no operators for its own types, so `a + b * c` on vectors becomes
-`a.plus(b.times(c))`. The physics is full of such sums.
+`a.plus(b.times(c))`. The physics is full of such sums, and because Blood has no mutable
+element references into a list, keeping hot loops copy-free adds extra slice hoisting and
+field-by-field writes.
 
 ### Mistakes
 
@@ -114,11 +138,11 @@ has little to read beyond its own guide, so an upgrade may need code changes.
 
 - The same hands wrote all three versions, and know C++ and Rust far better than Blood.
 - The physics was written in C++ first and then carried over, so it suits C++ best.
-- The times come from one Apple M5 Mac. No phone has been timed; the page has a button that
-  times everything on the device you open it on.
-- Box3D is written to work on four numbers at a time, and ours on one. The C++ and Rust
-  compilers turn a little of ours into the same thing; Blood's does not.
+- The Node times come from one Apple M5 Mac. Pre-optimization play on an iPhone 13 mini
+  in Safari matched the earlier ~30% gap; post-optimization phone timings have not been
+  run yet (see [on-device browser observation](EVALUATION.md#on-device-browser-observation)).
+  The page's **Compare** button times everything on the device you open it on.
 - The graphics times leave out WebGL, which is the same for all. The programs that run on
   the graphics card are shared as well, because they are written in GLSL.
-- The Box3D module has a workaround. Box3D (commit `804557e`) does not report an overloaded
-  joint when one post holds many boards, so `box3d/physics.c` checks every joint itself.
+- JavaScript stays as a lightweight graphics baseline in `web/graphics.js`. It needs no
+  WebAssembly download and serves as a reference alongside the Blood, C++ and Rust modules.

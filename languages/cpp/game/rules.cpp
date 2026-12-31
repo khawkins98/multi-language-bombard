@@ -35,7 +35,7 @@ ShotSpec spec(ShotKind kind) {
 
 MaterialSpec spec(Material material) {
     switch (material) {
-        case Material::Timber: return {600, 0.5f, 400000, 0.62f, Look::Timber};
+        case Material::Timber: return {600, 0.5f, 200000, 0.62f, Look::Timber};
         case Material::Cart: return {333, 0.6f, 400000, 0.42f, Look::Cart};
         case Material::Brick: return {1800, 0.7f, 150000, 0.7f, Look::Brick};
         case Material::Glass: return {1000, 0.4f, 5000, 0.8f, Look::Glass};
@@ -84,7 +84,7 @@ Vec3 Game::aim_dir() const {
     return {sine(yaw) * c, sine(pitch), -cosine(yaw) * c};
 }
 
-Vec3 Game::barrel_base() const { return {kEye.x + sine(yaw) * 2.4f, kEye.y - 1.4f, kEye.z - cosine(yaw) * 2.4f}; }
+Vec3 Game::barrel_base() const { return {eye.x + sine(yaw) * 2.4f, eye.y - 1.4f, eye.z - cosine(yaw) * 2.4f}; }
 
 Vec3 Game::muzzle() const { return barrel_base() + aim_dir() * 2.2f; }
 
@@ -106,15 +106,30 @@ void Game::move_ring() {
 }
 
 void Game::turn(float dx, float dy) {
-    yaw = std::clamp(yaw + dx, -0.95f, 0.95f);
+    yaw += dx;
+    while (yaw > 3.1415927f) yaw -= 6.2831853f;
+    while (yaw < -3.1415927f) yaw += 6.2831853f;
     pitch = std::clamp(pitch + dy, -0.08f, 0.75f);
+    move_ring();
+}
+
+void Game::move(float forward, float right) {
+    const float len_sq = forward * forward + right * right;
+    if (len_sq == 0.0f) return;
+    const float scale = len_sq > 1.0f ? 1.0f / std::sqrt(len_sq) : 1.0f;
+    const float step = 0.2f * scale;
+    const float f = forward * step;
+    const float r = right * step;
+    const float sy = sine(yaw), cy = cosine(yaw);
+    eye.x = std::clamp((eye.x + sy * f) + cy * r, -60.0f, 60.0f);
+    eye.z = std::clamp((eye.z - cy * f) + sy * r, -60.0f, 60.0f);
     move_ring();
 }
 
 // Points the cannon so a shot passes through a target, allowing for the drop.
 void Game::aim_at(Vec3 target) {
     const float speed = spec(picked).speed;
-    yaw = arctangent(target.x - kEye.x, kEye.z - target.z);
+    yaw = arctangent(target.x - eye.x, eye.z - target.z);
     for (int i = 0; i < 4; i++) {
         const Vec3 d = target - muzzle();
         const float flat = std::sqrt(d.x * d.x + d.z * d.z);
@@ -163,7 +178,7 @@ bool Game::fire() {
 // ---------------------------------------------------------------- damage
 
 // Swaps a part for a grid of smaller pieces of itself.
-void Game::split(std::size_t slot, int nx, int ny, int nz) {
+void Game::split(std::size_t slot, int nx, int ny, int nz, float spall) {
     const Part part = parts[slot];
     const Vec3 half{part.half.x / static_cast<float>(nx), part.half.y / static_cast<float>(ny), part.half.z / static_cast<float>(nz)};
     const Vec3 small = half * 0.96f;  // A little space, so the pieces do not start out pressed together.
@@ -172,9 +187,46 @@ void Game::split(std::size_t slot, int nx, int ny, int nz) {
         for (int y = 0; y < ny; y++)
             for (int z = 0; z < nz; z++) {
                 const Vec3 at{static_cast<float>(2 * x + 1 - nx) * half.x, static_cast<float>(2 * y + 1 - ny) * half.y, static_cast<float>(2 * z + 1 - nz) * half.z};
-                if (phys_chunk(static_cast<int>(slot), at.x, at.y, at.z, small.x, small.y, small.z, density) < 0) continue;
-                parts.push_back({.half = small, .mass = 8.0f * small.x * small.y * small.z * density, .shade = part.shade, .material = Material::Rubble, .look = part.look});
+                if (phys_chunk(static_cast<int>(slot), at.x, at.y, at.z, small.x, small.y, small.z, density, 0.0f, spall) < 0) continue;
+                parts.push_back({.half = small, .mass = 8.0f * small.x * small.y * small.z * density, .shade = part.shade, .material = Material::Rubble, .look = part.look, .gen = 2});
             }
+    phys_remove(static_cast<int>(slot));
+    parts[slot].live = false;
+}
+
+// Splits a part into two pieces at normalized position `t` along its local `axis`.
+void Game::split_at(std::size_t slot, int axis, float t, bool transfer_joints) {
+    const Part part = parts[slot];
+    const MaterialSpec m = spec(part.material);
+    const float density = m.density;
+    const float H = axis == 0 ? part.half.x : axis == 1 ? part.half.y : part.half.z;
+    const float h[2] = {0.5f * (1.0f + t) * H, 0.5f * (1.0f - t) * H};
+    const float o[2] = {0.5f * (t - 1.0f) * H, 0.5f * (t + 1.0f) * H};
+    const bool allow_resplit = transfer_joints && (part.gen + 1 < 2) && (parts.size() < 10000);
+    int children[2] = {-1, -1};
+    for (int k = 0; k < 2; k++) {
+        Vec3 offset{};
+        Vec3 half_k = part.half;
+        if (axis == 0) {
+            offset.x = o[k];
+            half_k.x = h[k];
+        } else if (axis == 1) {
+            offset.y = o[k];
+            half_k.y = h[k];
+        } else {
+            offset.z = o[k];
+            half_k.z = h[k];
+        }
+        const Vec3 small = half_k * 0.96f;
+        const float child_H = std::max(small.x, std::max(small.y, small.z));
+        const bool keep_mat = allow_resplit && child_H >= 0.35f;
+        children[k] = phys_chunk(static_cast<int>(slot), offset.x, offset.y, offset.z, small.x, small.y, small.z, density, keep_mat ? m.strength : 0.0f, 0.0f);
+        if (children[k] < 0) continue;
+        parts.push_back({.half = small, .mass = 8.0f * small.x * small.y * small.z * density, .shade = part.shade,
+                         .material = keep_mat ? part.material : Material::Rubble, .look = part.look,
+                         .gen = static_cast<std::uint8_t>(keep_mat ? part.gen + 1 : 2)});
+    }
+    if (transfer_joints) phys_transfer_joints(static_cast<int>(slot), children[0], children[1], axis, t * H);
     phys_remove(static_cast<int>(slot));
     parts[slot].live = false;
 }
@@ -189,12 +241,12 @@ void Game::crack(Vec3 at, float radius) {
         const Vec3 d = poses[i].at - at;
         if (dot(d, d) > radius * radius) continue;
         if (part.material == Material::Brick) {
-            split(i, part.half.x > part.half.z ? 2 : 1, 1, part.half.x > part.half.z ? 1 : 2);
+            split(i, part.half.x > part.half.z ? 2 : 1, 1, part.half.x > part.half.z ? 1 : 2, 0.0f);
         } else {
             for (int j = 0; j < 4; j++) {
                 const float ox = j % 2 == 0 ? -0.11f : 0.11f, oy = j < 2 ? -0.11f : 0.11f;
-                if (phys_chunk(static_cast<int>(i), ox, oy, 0, 0.1f, 0.1f, 0.1f, 2400) >= 0)
-                    parts.push_back({.half = {0.1f, 0.1f, 0.1f}, .mass = 19.2f, .shade = part.shade, .material = Material::Rubble, .look = Look::Stone});
+                if (phys_chunk(static_cast<int>(i), ox, oy, 0, 0.1f, 0.1f, 0.1f, 2400, 0.0f, 0.0f) >= 0)
+                    parts.push_back({.half = {0.1f, 0.1f, 0.1f}, .mass = 19.2f, .shade = part.shade, .material = Material::Rubble, .look = Look::Stone, .gen = 2});
             }
             phys_remove(static_cast<int>(i));
             parts[i].live = false;
@@ -228,26 +280,48 @@ void Game::take_hits() {
     }
 }
 
-// Glass shatters and bricks break in two when the load on them passes their strength.
+// Glass shatters, bricks and stone crush or split, and long timbers snap under load or bending.
 void Game::take_crushed() {
-    std::array<float, 256> buffer;
+    std::array<Crushed, 256> buffer;
     const int n = phys_crushed(buffer.data(), buffer.size());
-    std::size_t panes = 0, last = 0;
-    for (const float crushed : std::span(buffer).first(static_cast<std::size_t>(n))) {
-        const auto slot = static_cast<std::size_t>(crushed);
+    std::size_t panes = 0, last_pane = 0;
+    std::size_t split_beams = 0, last_beam = 0;
+    std::size_t crushed_masonry = 0, last_masonry = 0;
+    for (const Crushed& c : std::span(buffer).first(static_cast<std::size_t>(n))) {
+        const auto slot = static_cast<std::size_t>(c.slot);
         const Part part = parts[slot];
         if (!part.live) continue;
-        const bool wide = part.half.x > part.half.z;
+        const int axis = (part.half.x >= part.half.y && part.half.x >= part.half.z) ? 0
+                       : (part.half.y >= part.half.z) ? 1 : 2;
+        const float longest = axis == 0 ? part.half.x : axis == 1 ? part.half.y : part.half.z;
         if (part.material == Material::Glass) {
-            split(slot, wide ? 2 : 1, 3, wide ? 1 : 2);
+            const bool wide = part.half.x > part.half.z;
+            split(slot, wide ? 2 : 1, 3, wide ? 1 : 2, 0.0f);
             panes++;
-            last = slot;
-        } else if (part.material == Material::Brick) {
-            split(slot, wide ? 2 : 1, 1, wide ? 1 : 2);
-            cracked++;
+            last_pane = slot;
+        } else if (part.material == Material::Brick || part.material == Material::Stone) {
+            if (c.mode > 0.5f && parts.size() < 10000) {
+                const int min_axis = (part.half.x <= part.half.y && part.half.x <= part.half.z) ? 0
+                                   : (part.half.y <= part.half.z) ? 1 : 2;
+                split(slot, min_axis == 0 ? 1 : 2, min_axis == 1 ? 1 : 2, min_axis == 2 ? 1 : 2, 1.8f);
+                cracked++;
+                crushed_masonry++;
+                last_masonry = slot;
+            } else if (longest >= 0.2f) {
+                split_at(slot, axis, c.along, true);
+                cracked++;
+                crushed_masonry++;
+                last_masonry = slot;
+            }
+        } else if (part.material == Material::Timber && longest >= 0.35f) {
+            split_at(slot, axis, c.along, true);
+            split_beams++;
+            last_beam = slot;
         }
     }
-    if (panes > 0) play(Sound::Glass, 3000.0f * static_cast<float>(panes), poses[last].at);
+    if (panes > 0) play(Sound::Glass, 3000.0f * static_cast<float>(panes), poses[last_pane].at);
+    if (split_beams > 0) play(Sound::Snap, 5000.0f * static_cast<float>(split_beams), poses[last_beam].at);
+    if (crushed_masonry > 0) play(Sound::Crack, 12000.0f * static_cast<float>(crushed_masonry), poses[last_masonry].at);
 }
 
 void Game::burn_fuses() {

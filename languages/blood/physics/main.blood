@@ -51,12 +51,21 @@ pub fn phys_box(h: u64, x: f32, y: f32, z: f32, qx: f32, qy: f32, qz: f32, qw: f
 }
 
 @export("phys_chunk")
-pub fn phys_chunk(h: u64, from: i32, ox: f32, oy: f32, oz: f32, hx: f32, hy: f32, hz: f32, density: f32) -> i32 {
+pub fn phys_chunk(h: u64, from: i32, ox: f32, oy: f32, oz: f32, hx: f32, hy: f32, hz: f32, density: f32, strength: f32, spall: f32) -> i32 {
     std.hot.with_box_mut<Physics, i32>(h) { mut p =>
         if from >= 0 && p.world.is_live(body_idx(from)) {
-            p.world.add_chunk(body_idx(from), v3(ox, oy, oz), v3(hx, hy, hz), density)
+            p.world.add_chunk(body_idx(from), v3(ox, oy, oz), v3(hx, hy, hz), density, strength, spall)
         } else {
             -1
+        }
+    }
+}
+
+@export("phys_transfer_joints")
+pub fn phys_transfer_joints(h: u64, parent: i32, child0: i32, child1: i32, axis: i32, split_coord: f32) {
+    std.hot.with_box_mut<Physics, ()>(h) { mut p =>
+        if parent >= 0 && p.world.is_live(body_idx(parent)) && axis >= 0 && axis < 3 {
+            p.world.transfer_joints(body_idx(parent), child0, child1, axis.to_u64(), split_coord)
         }
     }
 }
@@ -175,12 +184,23 @@ pub fn phys_snapped(h: u64) -> i32 needs { Out } {
 @export("phys_crushed")
 pub fn phys_crushed(h: u64) -> i32 needs { Out } {
     std.hot.with_box_mut<Physics, i32>(h) { mut p =>
+        let n: i32 = 0
         for i in 1u64..p.world.bodies.len() {
-            if p.world.held || p.out.len() >= MAX_REPORTS { break }
+            if p.world.held || n.to_u64() >= MAX_REPORTS { break }
             let b = p.world.bodies[i]
-            if b.live && b.awake && b.strength > 0.0 && b.load > b.strength { p.out.push(slot_of(i)) }
+            if b.live && b.awake && b.strength > 0.0 {
+                let health = most(1.0 - b.fatigue, 0.05)
+                let eff_crush = (b.load / b.strength) / health
+                let eff_flex = b.bend_stress / health
+                if eff_crush >= 1.0 || eff_flex >= 1.0 || b.fatigue >= 1.0 {
+                    let compress = eff_crush >= eff_flex
+                    p.out.push(slot_of(i))
+                    p.out.push(if compress { b.peak_along } else { b.bend_along })
+                    p.out.push(if compress { 1.0 } else { 0.0 })
+                    n += 1
+                }
+            }
         }
-        let n = p.out.len().to_i32()
         p.send(n)
     }
 }
@@ -206,13 +226,18 @@ pub fn phys_stress(h: u64) -> i32 needs { Out } {
     std.hot.with_box_mut<Physics, i32>(h) { mut p =>
         for i in 1u64..p.world.bodies.len() {
             let b = p.world.bodies[i]
-            let s: f32 = if !b.live {
-                0.0
+            if !b.live {
+                for _ in 0u64..8 { p.out.push(0.0) }
             } else {
-                let c: f32 = if b.strength > 0.0 { b.load / b.strength } else { 0.0 }
-                if c > b.strain { c } else { b.strain }
+                let health = most(1.0 - b.fatigue, 0.05)
+                for k in 0u64..6 {
+                    let c: f32 = if b.strength > 0.0 { (b.face_load[k] / b.strength) / health } else { 0.0 }
+                    p.out.push(if c > b.face_strain[k] { c } else { b.face_strain[k] })
+                }
+                let mid: f32 = if b.strength > 0.0 { b.bend_stress / health } else { 0.0 }
+                p.out.push(mid)
+                p.out.push(most(b.joint_damage, b.fatigue))
             }
-            p.out.push(s)
         }
         let n = p.world.bodies.len().to_i32() - 1
         p.send(n)

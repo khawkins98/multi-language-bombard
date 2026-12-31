@@ -8,9 +8,9 @@ unsafe extern "C" {
     fn phys_hits(out: *mut Hit, count: usize) -> i32;
     fn phys_knocks(out: *mut Knock, count: usize) -> i32;
     fn phys_snapped(out: *mut Vec3) -> i32;
-    fn phys_crushed(out: *mut f32, count: usize) -> i32;
+    fn phys_crushed(out: *mut Crushed, count: usize) -> i32;
     fn phys_poses(out: *mut Pose, count: usize);
-    fn phys_stress(out: *mut f32, count: usize);
+    fn phys_stress(out: *mut [f32; 8], count: usize);
     fn phys_ray(ax: f32, ay: f32, az: f32, bx: f32, by: f32, bz: f32, out: *mut Vec3) -> i32;
 
     // These take plain numbers and check them, so nothing passed to them can go wrong.
@@ -31,7 +31,9 @@ unsafe extern "C" {
         friction: f32,
         strength: f32,
     ) -> i32;
-    safe fn phys_chunk(from: i32, ox: f32, oy: f32, oz: f32, hx: f32, hy: f32, hz: f32, density: f32) -> i32;
+    #[rustfmt::skip]
+    safe fn phys_chunk(from: i32, ox: f32, oy: f32, oz: f32, hx: f32, hy: f32, hz: f32, density: f32, strength: f32, spall: f32) -> i32;
+    safe fn phys_transfer_joints(parent: i32, child0: i32, child1: i32, axis: i32, split_coord: f32);
     safe fn phys_ball(x: f32, y: f32, z: f32, vx: f32, vy: f32, vz: f32, radius: f32, density: f32, bounce: f32) -> i32;
     safe fn phys_remove(slot: i32);
     safe fn phys_weld(a: i32, b: i32, x: f32, y: f32, z: f32, force: f32, torque: f32, turn: f32);
@@ -93,6 +95,21 @@ impl Knock {
     }
 }
 
+/// A crushed part, where along its longest local axis to split it, and failure mode (0 flexural/shear, 1 compressive).
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+pub struct Crushed {
+    slot: f32,
+    pub split_along: f32,
+    pub mode: f32,
+}
+
+impl Crushed {
+    pub fn slot(&self) -> Slot {
+        self.slot as Slot
+    }
+}
+
 /// How much a joint takes before it breaks, and how freely it turns: 0 for a stiff joint, or the frequency of a spring.
 #[derive(Clone, Copy)]
 pub struct Hold {
@@ -116,8 +133,14 @@ pub fn block(at: Vec3, q: Quat, half: Vec3, density: f32, friction: f32, strengt
     phys_box(at.x, at.y, at.z, q.x, q.y, q.z, q.w, half.x, half.y, half.z, density, friction, strength) as Slot
 }
 
-pub fn chunk(from: Slot, at: Vec3, half: Vec3, density: f32) -> Option<Slot> {
-    new_slot(phys_chunk(from as i32, at.x, at.y, at.z, half.x, half.y, half.z, density))
+pub fn chunk(from: Slot, at: Vec3, half: Vec3, density: f32, strength: f32, spall: f32) -> Option<Slot> {
+    new_slot(phys_chunk(from as i32, at.x, at.y, at.z, half.x, half.y, half.z, density, strength, spall))
+}
+
+pub fn transfer_joints(parent: Slot, child0: Option<Slot>, child1: Option<Slot>, axis: usize, split_coord: f32) {
+    let c0 = child0.map_or(-1, |slot| slot as i32);
+    let c1 = child1.map_or(-1, |slot| slot as i32);
+    phys_transfer_joints(parent as i32, c0, c1, axis as i32, split_coord);
 }
 
 pub fn ball(at: Vec3, velocity: Vec3, radius: f32, density: f32, bounce: f32) -> Option<Slot> {
@@ -161,18 +184,18 @@ pub fn snapped() -> Option<(i32, Vec3)> {
     (count > 0).then_some((count, at))
 }
 
-/// The parts carrying more than their strength.
-pub fn crushed(out: &mut [f32]) -> impl Iterator<Item = Slot> {
+/// The parts carrying more than their strength, with their split positions.
+pub fn crushed(out: &mut [Crushed]) -> &[Crushed] {
     let n = unsafe { phys_crushed(out.as_mut_ptr(), out.len()) };
-    out[..n as usize].iter().map(|&slot| slot as Slot)
+    &out[..n as usize]
 }
 
 pub fn poses(out: &mut [Pose]) {
     unsafe { phys_poses(out.as_mut_ptr(), out.len()) }
 }
 
-/// How close each part is to breaking: 1 is the limit.
-pub fn stress(out: &mut [f32]) {
+/// How close each of a part's six faces is to breaking, its mid-span bending stress, and accumulated damage: 1 is the limit.
+pub fn stress(out: &mut [[f32; 8]]) {
     unsafe { phys_stress(out.as_mut_ptr(), out.len()) }
 }
 
