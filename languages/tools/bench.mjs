@@ -5,18 +5,23 @@ import { gzipSync } from "node:zlib";
 import { MEASURES, compare } from "../web/bench.js";
 import { LANGUAGES } from "../web/load.js";
 
-const rounds = Number(process.argv[2] ?? 9);
+const rounds = Number(process.argv[2] ?? 8);
 const files = Object.fromEntries(await Promise.all(LANGUAGES.map(async (l) => [l, await readFile(new URL(`../dist/${l}.wasm`, import.meta.url))])));
 const modules = Object.fromEntries(await Promise.all(LANGUAGES.map(async (l) => [l, await WebAssembly.compile(files[l])])));
-const results = await compare(modules, rounds);
+// This thread's own processor time, which leaves out time spent waiting for other programs.
+const clock = () => {
+    const { user, system } = process.threadCpuUsage();
+    return (user + system) / 1000;
+};
+const results = await compare(modules, rounds, undefined, clock);
 
-console.log(`Node ${process.version}, ${cpus()[0].model}, ${rounds} rounds. Fastest round (median).`);
+console.log(`Node ${process.version}, ${cpus()[0].model}, ${rounds} rounds. In brackets: how far apart two halves of the rounds are.`);
 const row = (name, cells) => console.log(name.padEnd(24) + cells.map((c) => c.padEnd(20)).join(""));
 row("", LANGUAGES);
 for (const { key, name, unit } of MEASURES) {
     row(`${name}, ${unit}`, LANGUAGES.map((l) => {
-        const { best, median } = results[l][key];
-        return `${best.toPrecision(3)} (${median.toPrecision(3)})`;
+        const { [key]: value, spread } = results[l];
+        return `${value.toPrecision(3)} (${Math.round(spread[key] * 100)}%)`;
     }));
 }
 row("Memory, MB", LANGUAGES.map((l) => (results[l].memory / 1048576).toFixed(1)));

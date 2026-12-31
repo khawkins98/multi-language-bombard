@@ -1,28 +1,49 @@
 // Times every implementation on the same work. Runs in the page and in Node.
 //
-// Browser clocks can be as coarse as one millisecond, so nothing short is timed alone: each figure is a long batch
-// divided by its size. Rounds rotate the order, so no language always runs first or on a warmer machine.
+// Every round does exactly the same work, so anything else on the computer can only make it slower. The work is cut
+// into short blocks, and each block keeps its fastest time over all the rounds. A disturbance then only counts if it
+// hits the same block every time. Rounds rotate the order, so no language always runs first or on a warmer machine.
 //
-// Every round does exactly the same work, so anything else on the computer can only make a round slower. The fastest
-// round is therefore the best estimate; the median shows how disturbed the run was.
+// Browser clocks can be as coarse as one millisecond, so blocks are long enough for that not to matter.
 import { PHASE, load } from "./load.js";
 import { SIEGE } from "./plays.js";
 
-const BATCH = 500;
+const BLOCK_STEPS = 50;
+const RULES_BATCH = 400;
+const DRAW_BATCH = 1200;
+const REPEATS = 3;
 const silent = { mesh() {}, instances() {}, beginShadow() {}, beginMain() {}, draw() {} };
 
 export const MEASURES = [
-    { key: "start", name: "Load", unit: "ms", note: "make a game and build the siege" },
     { key: "whole", name: "Whole game", unit: "ms", note: "physics and rules, for each step of a siege" },
-    { key: "physics", name: "Physics", unit: "ms", note: "the shared part, for each step" },
+    { key: "physics", name: "Physics", unit: "ms", note: "the shared part of that" },
     { key: "rules", name: "Rules", unit: "µs", note: "one tick with the rubble at rest" },
     { key: "draw", name: "Drawing list", unit: "µs", note: "build one frame, without the graphics card" },
+    { key: "start", name: "Start", unit: "ms", note: "make a game and build the siege" },
 ];
 
-// Returns the milliseconds spent in physics.
-function playSiege(game) {
-    let physics = 0;
+// The smallest step the clock can show, in milliseconds.
+function clockStep(clock) {
+    let smallest = Infinity;
+    for (let i = 0; i < 5; i++) {
+        const a = clock();
+        let b = a;
+        while (b === a) b = clock();
+        smallest = Math.min(smallest, b - a);
+    }
+    return smallest;
+}
+
+// One round. Each measure gives a list of block times; the same block does the same work in every round.
+async function round(module, timePhysics, clock) {
+    const blocks = { whole: [], physics: [], rules: [], draw: [], start: [] };
+    let t = clock();
+    const game = await load(module, silent);
     game.start(SIEGE.level);
+    blocks.start.push(clock() - t);
+
+    let physics = 0;
+    t = clock();
     for (let i = 0; i < SIEGE.steps; i++) {
         for (const [at, shot, target] of SIEGE.shots) {
             if (at !== i) continue;
@@ -30,64 +51,72 @@ function playSiege(game) {
             game.aimAt(...target);
             game.fire();
         }
-        const before = performance.now();
-        game.physics();
-        physics += performance.now() - before;
+        if (timePhysics) {
+            const before = clock();
+            game.physics();
+            physics += clock() - before;
+        } else {
+            game.physics();
+        }
         game.rules();
+        if ((i + 1) % BLOCK_STEPS === 0) {
+            const now = clock();
+            blocks.whole.push(now - t);
+            blocks.physics.push(physics);
+            physics = 0;
+            t = now;
+        }
     }
-    return physics;
-}
-
-async function measureOnce(module) {
-    const clock = () => performance.now();
-    let t = clock();
-    const game = await load(module, silent);
-    game.start(SIEGE.level);
-    const start = clock() - t;
-
-    t = clock();
-    const physics = playSiege(game) / SIEGE.steps;
-    const whole = (clock() - t) / SIEGE.steps;
     if (game.read("phase") !== PHASE.finished) throw new Error("The scripted siege did not finish.");
 
-    t = clock();
-    for (let i = 0; i < BATCH; i++) game.rules();
-    const rules = ((clock() - t) / BATCH) * 1000;
-
-    t = clock();
-    for (let i = 0; i < BATCH; i++) game.draw(1.5);
-    const draw = ((clock() - t) / BATCH) * 1000;
-    return { start, whole, physics, rules, draw, parts: game.read("parts"), memory: game.memory() };
+    for (let r = 0; r < REPEATS; r++) {
+        t = clock();
+        for (let i = 0; i < RULES_BATCH; i++) game.rules();
+        blocks.rules.push(clock() - t);
+        t = clock();
+        for (let i = 0; i < DRAW_BATCH; i++) game.draw(1.5);
+        blocks.draw.push(clock() - t);
+    }
+    return { blocks, parts: game.read("parts"), memory: game.memory() };
 }
 
-const median = (list) => {
-    const s = [...list].sort((a, b) => a - b), m = s.length >> 1;
-    return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
-};
+function estimate(rounds) {
+    const fastest = (key) => rounds[0].blocks[key].map((_, i) => Math.min(...rounds.map((r) => r.blocks[key][i])));
+    const sum = (list) => list.reduce((a, b) => a + b, 0);
+    return {
+        whole: sum(fastest("whole")) / SIEGE.steps,
+        physics: sum(fastest("physics")) / SIEGE.steps,
+        rules: (Math.min(...fastest("rules")) / RULES_BATCH) * 1000,
+        draw: (Math.min(...fastest("draw")) / DRAW_BATCH) * 1000,
+        start: fastest("start")[0],
+    };
+}
 
 /**
- * Runs `rounds` timed rounds after one warm-up round.
- * `modules` maps a language to a compiled WebAssembly.Module. `progress(done, total)` may return a promise.
+ * Runs `rounds` timed rounds after one warm-up round, and returns for each language the figures in MEASURES plus
+ * `parts`, `memory` and `spread`: how far apart the odd and even rounds are, as a fraction of each figure.
+ * `physics` is missing when the clock is too coarse to time it. `modules` maps a language to a compiled
+ * WebAssembly.Module. `progress(done, total)` may return a promise. `clock` answers in milliseconds.
  */
-export async function compare(modules, rounds, progress = () => {}) {
+export async function compare(modules, rounds, progress = () => {}, clock = () => performance.now()) {
     const names = Object.keys(modules);
-    const samples = Object.fromEntries(names.map((n) => [n, []]));
+    const timePhysics = clockStep(clock) < 0.2;
+    const kept = Object.fromEntries(names.map((n) => [n, []]));
     const total = (rounds + 1) * names.length;
     let done = 0;
     for (let r = 0; r <= rounds; r++) {
         for (let i = 0; i < names.length; i++) {
             const name = names[(i + r) % names.length];
-            const sample = await measureOnce(modules[name]);
-            if (r > 0) samples[name].push(sample);
+            const result = await round(modules[name], timePhysics, clock);
+            if (r > 0) kept[name].push(result);
             await progress(++done, total);
         }
     }
     return Object.fromEntries(names.map((name) => {
-        const out = { parts: samples[name][0].parts, memory: Math.max(...samples[name].map((s) => s.memory)) };
-        for (const { key } of MEASURES) {
-            const values = samples[name].map((s) => s[key]);
-            out[key] = { best: Math.min(...values), median: median(values) };
-        }
-        return [name, out];
+        const all = kept[name], figures = estimate(all);
+        const odd = estimate(all.filter((_, i) => i % 2 === 0)), even = estimate(all.filter((_, i) => i % 2 === 1));
+        const spread = Object.fromEntries(Object.keys(figures).map((k) => [k, Math.abs(odd[k] - even[k]) / figures[k]]));
+        if (!timePhysics) delete figures.physics;
+        return [name, { ...figures, spread, parts: all[0].parts, memory: Math.max(...all.map((r) => r.memory)) }];
     }));
 }

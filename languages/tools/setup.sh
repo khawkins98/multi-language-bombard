@@ -32,4 +32,6 @@ if [ ! -f "$TOOLS/box3d/libbox3d.a" ]; then
     cp -R "$WORK/box3d/include" "$WORK/box3d/LICENSE" "$TOOLS/box3d/"
     cp "$(find "$WORK/build" -name libbox3d.a | head -1)" "$TOOLS/box3d/"
 fi
+# Blood and Rust link this small library directly; Emscripten builds it on first use.
+[ -f "$EMSDK/upstream/emscripten/cache/sysroot/lib/wasm32-emscripten/libcompiler_rt.a" ] || "$EMSDK/upstream/emscripten/embuilder" build libcompiler_rt
 echo "Tools are ready in $TOOLS"

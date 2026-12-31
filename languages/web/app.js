@@ -279,16 +279,18 @@ async function runCompare() {
     $("how").textContent = "Timing. Leave this page open and in view.";
     const modules = {};
     for (const name of LANGUAGES) modules[name] = (await fetchLanguage(name)).module;
-    const results = await compare(modules, 5, (done, total) => {
+    const results = await compare(modules, 6, (done, total) => {
         run.textContent = `${Math.round((done / total) * 100)}% done`;
         return new Promise((r) => setTimeout(r, 30));
     });
     while ($("results").children.length > 1) $("results").lastChild.remove();
     for (const { key, name, unit, note } of MEASURES) {
-        $("results").append(row(name, note, LANGUAGES.map((l) => `${results[l][key].best.toPrecision(2)} ${unit}`)));
+        if (results.blood[key] === undefined) continue; // This browser's clock is too coarse for it.
+        $("results").append(row(name, note, LANGUAGES.map((l) => `${results[l][key].toPrecision(2)} ${unit}`)));
     }
+    const worst = Math.max(...LANGUAGES.flatMap((l) => [results[l].spread.whole, results[l].spread.rules, results[l].spread.draw]));
     $("results").append(row("Memory", "at the end of the siege", LANGUAGES.map((l) => `${(results[l].memory / 1048576).toFixed(1)} MB`)));
-    $("how").textContent = `Fastest of five rounds; lower is better. A frame has 16.7 ms at 60 frames a second. ${results.blood.parts} parts at the end.`;
+    $("how").textContent = `Lower is better. At 60 frames a second, a frame has 16.7 ms. The same test repeated here differs by up to ${Math.ceil(worst * 100)}%, so ignore gaps smaller than that.`;
     run.textContent = "Time them again";
     run.disabled = false;
     window.results = results;
