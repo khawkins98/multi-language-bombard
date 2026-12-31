@@ -5,8 +5,9 @@ const SHADOW_SIZE = 2048;
 const THING = 14; // Floats in a thing the game lists, and in an instance the graphics card draws.
 const CUBE_CORNERS = 36, RINGS = 12, SIDES = 18;
 const LOOK = { glass: 4, shot: 7 };
-// Ground, timber, brick, stone, glass, metal, dummy, shot, cart. A shot takes the paint colour instead.
-const TINTS = [[1, 1, 1], [1.12, 0.92, 0.68], [1.15, 0.62, 0.5], [1, 0.99, 0.95], [0.75, 1, 1.05], [1, 1, 1.05], [1.25, 1, 0.35], [1, 1, 1], [0.8, 0.9, 1.1]];
+// Red, green and blue for ground, timber, brick, stone, glass, metal, dummy, shot and cart. A shot takes the paint colour instead.
+// One flat list of floats, because a list of small lists makes a frame take several times as long.
+const TINTS = new Float32Array([1, 1, 1, 1.12, 0.92, 0.68, 1.15, 0.62, 0.5, 1, 0.99, 0.95, 0.75, 1, 1.05, 1, 1, 1.05, 1.25, 1, 0.35, 1, 1, 1, 0.8, 0.9, 1.1]);
 const GLASS_ALPHA = 0.38;
 const HEAT = [[0.16, 0.28, 0.62], [0.45, 0.68, 0.82], [0.98, 0.9, 0.6], [0.96, 0.55, 0.25], [0.78, 0.1, 0.12]];
 
@@ -125,20 +126,16 @@ export function createGraphics(gl) {
     // Writes one instance: place, turn and size as they came, then a colour.
     function put(to, things, from, paint) {
         for (let i = 0; i < 10; i++) list[to + i] = things[from + i];
-        const shade = things[from + 10], kind = things[from + 12], stress = things[from + 13];
-        let colour;
+        const shade = things[from + 10], kind = things[from + 12] | 0, stress = things[from + 13];
         if (stress >= 0) {
             // The square root spreads out the low end, where a standing building is.
-            const t = Math.sqrt(Math.min(stress, 1)) * 4, k = Math.min(Math.floor(t), 3), f = t - k;
-            colour = HEAT[k].map((v, i) => v + (HEAT[k + 1][i] - v) * f);
+            const t = Math.sqrt(Math.min(stress, 1)) * 4, k = Math.min(Math.floor(t), 3), cool = HEAT[k], hot = HEAT[k + 1];
+            for (let c = 0; c < 3; c++) list[to + 10 + c] = cool[c] + (hot[c] - cool[c]) * (t - k);
         } else if (kind === LOOK.shot) {
-            colour = paint.map((v) => shade * 0.15 + v * 0.85);
+            for (let c = 0; c < 3; c++) list[to + 10 + c] = shade * 0.15 + paint[c] * 0.85;
         } else {
-            colour = TINTS[kind].map((v) => v * shade);
+            for (let c = 0; c < 3; c++) list[to + 10 + c] = TINTS[kind * 3 + c] * shade;
         }
-        list[to + 10] = colour[0];
-        list[to + 11] = colour[1];
-        list[to + 12] = colour[2];
         list[to + 13] = kind === LOOK.glass ? GLASS_ALPHA : 1;
     }
 
@@ -156,7 +153,7 @@ export function createGraphics(gl) {
             const distance = new Float32Array(count);
             for (let i = 0; i < count; i++) {
                 const k = i * THING, x = things[k], y = things[k + 1], z = things[k + 2];
-                const reach = Math.hypot(things[k + 7], things[k + 8], things[k + 9]);
+                const reach = Math.sqrt(things[k + 7] ** 2 + things[k + 8] ** 2 + things[k + 9] ** 2);
                 const seen = edges.every((p) => p[0] * x + p[1] * y + p[2] * z + p[3] >= -reach * p[4]);
                 if (things[k + 12] === LOOK.glass) {
                     if (!seen) continue;
