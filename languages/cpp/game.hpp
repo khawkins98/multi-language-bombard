@@ -6,7 +6,7 @@
 #include <vector>
 
 enum class Material : std::uint8_t { Timber, Stone, Cart, Rubble, Shot };
-enum class ShotKind : std::uint8_t { IronBall, Boulder, Bomb };
+enum class ShotKind : std::uint8_t { IronBall, Boulder, Bomb, Bouncy };
 enum class Level : std::uint8_t { Cottage, Footbridge, Watchtower, Siege };
 
 struct ShotSpec {

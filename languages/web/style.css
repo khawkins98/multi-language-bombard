@@ -96,8 +96,12 @@ tbody th { padding-left: 0; text-align: left; white-space: normal; font-weight: 
 tbody th span { display: block; font-size: 13px; font-weight: 500; color: var(--quiet); }
 td i { font-style: normal; color: var(--quiet); }
 
+@media (max-width: 560px) {
+  #shots { display: grid; grid-template-columns: 1fr 1fr; }
+  #shots button:nth-child(odd) { border-left: 0; }
+  #shots button:nth-child(n + 3) { border-top: 1px solid var(--line); }
+}
 @media (max-width: 420px) {
-  #shots button { padding: 0 10px; font-size: 15px; }
   dialog { padding: 16px; }
   dialog table { font-size: 14px; }
 }

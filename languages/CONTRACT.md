@@ -26,7 +26,7 @@ aiming, damage, scoring, camera, and the list of things to draw.
 | `game_draw(h, aspect)` | Sends one frame. Changes nothing in the game |
 | `game_turn(h, dx, dy)` | Turns the cannon, in radians |
 | `game_aim_at(h, x, y, z)` | Aims so the shot passes through a point |
-| `game_pick(h, shot)` | 0 iron ball, 1 boulder, 2 bomb |
+| `game_pick(h, shot)` | 0 iron ball, 1 boulder, 2 bomb, 3 bouncy ball |
 | `game_fire(h) -> i32` | 1 if a shot left the cannon |
 | `game_read(h, what) -> f32` | One value for the page; the list is in `web/load.js` |
 
@@ -49,6 +49,7 @@ Pointers are into WebAssembly memory. `len` counts floats.
 | Iron ball | 45 m/s | 0.355 m | 7,000 kg/m³ | 2.0 m |
 | Boulder | 35 m/s | 0.72 m | 2,600 kg/m³ | 1.2 m |
 | Bomb | 35 m/s | 0.36 m | 1,000 kg/m³ | 2.5 m |
+| Bouncy ball | 40 m/s | 0.5 m | 1,500 kg/m³ | never |
 
 - **Phases.** A level settles for 150 steps, then plays. When the last shot is gone it
   ends after 400 more steps, or as soon as nothing moves.
@@ -56,6 +57,7 @@ Pointers are into WebAssembly memory. `len` counts floats.
   per try. Free play spends nothing.
 - **Cracking.** An iron ball or boulder that meets a part at 10 m/s or more swaps each
   stone block in range for four chunks. Each shot does this once.
+- **Bouncy ball.** Keeps nine tenths of its speed at each bounce, and cracks nothing.
 - **Bomb.** Its first touch lights a 90-step fuse. It then cracks stone and pushes
   everything within 4 m.
 - **Score.** 1 minus the mass times height still standing, compared with the start.

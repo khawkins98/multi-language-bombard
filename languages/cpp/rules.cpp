@@ -30,6 +30,7 @@ ShotSpec spec(ShotKind kind) {
         case ShotKind::IronBall: return {.speed = 45, .radius = 0.355f, .density = 7000, .bounce = 0, .crack = 2.0f, .shade = 0.16f};
         case ShotKind::Boulder: return {.speed = 35, .radius = 0.72f, .density = 2600, .bounce = 0, .crack = 1.2f, .shade = 0.5f};
         case ShotKind::Bomb: return {.speed = 35, .radius = 0.36f, .density = 1000, .bounce = 0, .crack = 2.5f, .shade = 0.3f};
+        case ShotKind::Bouncy: return {.speed = 40, .radius = 0.5f, .density = 1500, .bounce = 0.9f, .crack = 0, .shade = 0.7f};
     }
     return {};
 }
@@ -181,6 +182,7 @@ void Game::take_hits() {
                 shot.spent = true;
                 crack(hit.at, spec(shot.shot).crack);  // Invalidates shot.
                 break;
+            case ShotKind::Bouncy: break;
         }
     }
 }

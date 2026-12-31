@@ -5,7 +5,7 @@ namespace bombard
 pub enum Material { Timber, Stone, Cart, Rubble, Shot(ShotKind) }
 
 @derive(Copy, Eq)
-pub enum ShotKind { IronBall, Boulder, Bomb }
+pub enum ShotKind { IronBall, Boulder, Bomb, Bouncy }
 
 @derive(Copy)
 pub struct ShotSpec {
@@ -17,13 +17,14 @@ pub struct ShotSpec {
     shade: f32
 }
 
-pub fn ShotKind.from_index(i: i32) -> ShotKind { match i { 1 => .Boulder, 2 => .Bomb, _ => .IronBall } }
+pub fn ShotKind.from_index(i: i32) -> ShotKind { match i { 1 => .Boulder, 2 => .Bomb, 3 => .Bouncy, _ => .IronBall } }
 
 pub fn ShotKind.spec(k: ShotKind) -> ShotSpec {
     match k {
         .IronBall => ShotSpec { speed: 45.0, radius: 0.355, density: 7000.0, bounce: 0.0, crack: 2.0, shade: 0.16 }
         .Boulder => ShotSpec { speed: 35.0, radius: 0.72, density: 2600.0, bounce: 0.0, crack: 1.2, shade: 0.5 }
         .Bomb => ShotSpec { speed: 35.0, radius: 0.36, density: 1000.0, bounce: 0.0, crack: 2.5, shade: 0.3 }
+        .Bouncy => ShotSpec { speed: 40.0, radius: 0.5, density: 1500.0, bounce: 0.9, crack: 0.0, shade: 0.7 }
     }
 }
 
@@ -256,6 +257,7 @@ fn Game.take_hits(mut g: Game) needs { Phys } {
                 g.parts[slot].spent = true
                 g.crack(hit.at, kind.spec().crack)
             }
+            .Bouncy => {}
         }
     }
 }

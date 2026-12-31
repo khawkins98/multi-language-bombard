@@ -18,6 +18,7 @@ pub enum ShotKind {
     IronBall,
     Boulder,
     Bomb,
+    Bouncy,
 }
 
 pub struct ShotSpec {
@@ -34,6 +35,7 @@ impl ShotKind {
         match i {
             1 => ShotKind::Boulder,
             2 => ShotKind::Bomb,
+            3 => ShotKind::Bouncy,
             _ => ShotKind::IronBall,
         }
     }
@@ -43,6 +45,7 @@ impl ShotKind {
             ShotKind::IronBall => ShotSpec { speed: 45.0, radius: 0.355, density: 7000.0, bounce: 0.0, crack: 2.0, shade: 0.16 },
             ShotKind::Boulder => ShotSpec { speed: 35.0, radius: 0.72, density: 2600.0, bounce: 0.0, crack: 1.2, shade: 0.5 },
             ShotKind::Bomb => ShotSpec { speed: 35.0, radius: 0.36, density: 1000.0, bounce: 0.0, crack: 2.5, shade: 0.3 },
+            ShotKind::Bouncy => ShotSpec { speed: 40.0, radius: 0.5, density: 1500.0, bounce: 0.9, crack: 0.0, shade: 0.7 },
         }
     }
 }
@@ -292,6 +295,7 @@ impl Game {
                         self.crack(hit.at, kind.spec().crack);
                     }
                 }
+                ShotKind::Bouncy => {}
             }
         }
     }

@@ -83,6 +83,14 @@ async function rules(wasm) {
     while (game.read("phase") !== PHASE.finished && steps < 1000) step(game), steps++;
     check(steps <= 401, "the level finishes");
 
+    game.start(2);
+    settle(game);
+    game.pick(SHOTS.indexOf("Bouncy ball"));
+    game.aimAt(0, 2, 2.2);
+    game.fire();
+    for (let i = 0; i < 200; i++) step(game);
+    check(game.read("moving") > 0 && game.read("cracked") === 0, "a bouncy ball cracks nothing");
+
     game.start(1, true);
     settle(game);
     let fired = 0;

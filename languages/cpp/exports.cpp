@@ -36,7 +36,7 @@ EXPORT(game_turn) void game_turn(std::uint64_t h, float dx, float dy) { app(h).g
 
 EXPORT(game_aim_at) void game_aim_at(std::uint64_t h, float x, float y, float z) { app(h).game.aim_at({x, y, z}); }
 
-EXPORT(game_pick) void game_pick(std::uint64_t h, int shot) { app(h).game.pick(from_index(shot, ShotKind::Bomb)); }
+EXPORT(game_pick) void game_pick(std::uint64_t h, int shot) { app(h).game.pick(from_index(shot, ShotKind::Bouncy)); }
 
 EXPORT(game_fire) int game_fire(std::uint64_t h) { return app(h).game.fire(); }
 

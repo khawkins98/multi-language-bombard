@@ -2,7 +2,7 @@
 
 export const LANGUAGES = ["blood", "cpp", "rust"];
 export const LEVELS = ["Cottage", "Footbridge", "Watchtower", "Siege"];
-export const SHOTS = ["Iron ball", "Boulder", "Bomb"];
+export const SHOTS = ["Iron ball", "Boulder", "Bomb", "Bouncy ball"];
 export const PHASE = { settling: 0, playing: 1, ending: 2, finished: 3 };
 const READ = ["phase", "score", "stars", "shots", "bombs", "reload", "parts", "moving", "broken", "cracked", "ringX", "ringY"];
 
