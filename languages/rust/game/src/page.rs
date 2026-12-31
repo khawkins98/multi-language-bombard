@@ -26,7 +26,7 @@ pub enum Look {
 /// `stress` runs from 0 to 1, or is this to keep the thing's own colour.
 pub const NO_STRESS: f32 = -1.0;
 
-/// One thing to draw: nineteen floats.
+/// One thing to draw: twenty-one floats.
 #[repr(C)]
 pub struct Thing {
     at: Vec3,
@@ -37,6 +37,8 @@ pub struct Thing {
     look: f32,
     stress_neg: [f32; 3],
     stress_pos: [f32; 3],
+    stress_mid: f32,
+    damage: f32,
 }
 
 impl Thing {
@@ -50,11 +52,23 @@ impl Thing {
             look: look as u8 as f32,
             stress_neg: [NO_STRESS; 3],
             stress_pos: [NO_STRESS; 3],
+            stress_mid: 0.0,
+            damage: 0.0,
         }
     }
 
-    pub fn stressed(self, faces: [f32; 6]) -> Thing {
-        Thing { stress_neg: [faces[0], faces[1], faces[2]], stress_pos: [faces[3], faces[4], faces[5]], ..self }
+    pub fn stressed(self, vals: [f32; 8]) -> Thing {
+        Thing {
+            stress_neg: [vals[0], vals[1], vals[2]],
+            stress_pos: [vals[3], vals[4], vals[5]],
+            stress_mid: vals[6],
+            damage: vals[7],
+            ..self
+        }
+    }
+
+    pub fn damaged(self, damage: f32) -> Thing {
+        Thing { damage, ..self }
     }
 }
 

@@ -43,9 +43,74 @@ pub struct Body {
     pub face_strain: [f32; 6],
     pub peak_force: f32,
     pub peak_along: f32,
+    pub bend_stress: f32,
+    pub bend_along: f32,
+    pub fatigue: f32,
+    pub joint_damage: f32,
     pub axes: Axes,
     pub low: Vec3,
     pub high: Vec3,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct BeamLoad {
+    pub f1: [f32; 8],
+    pub f2: [f32; 8],
+    pub m1: [f32; 8],
+    pub m2: [f32; 8],
+}
+
+pub fn axis_get(v: Vec3, axis: usize) -> f32 {
+    match axis {
+        0 => v.x,
+        1 => v.y,
+        _ => v.z,
+    }
+}
+
+pub fn long_axis(half: Vec3) -> usize {
+    if half.x >= half.y && half.x >= half.z {
+        0
+    } else if half.y >= half.z {
+        1
+    } else {
+        2
+    }
+}
+
+pub fn is_beam(b: &Body) -> bool {
+    if !b.live || b.ball || b.strength <= 0.0 {
+        return false;
+    }
+    let la = long_axis(b.half);
+    let h = axis_get(b.half, la);
+    if h < 0.35 {
+        return false;
+    }
+    let h1 = axis_get(b.half, (la + 1) % 3);
+    let h2 = axis_get(b.half, (la + 2) % 3);
+    h >= 2.2 * most(h1, h2)
+}
+
+fn joint_arms(a_idx: usize, a: &Body, b: &Body, normal_b: Vec3) -> (f32, f32) {
+    let bn = if normal_b.x.abs() > 0.5 {
+        0
+    } else if normal_b.y.abs() > 0.5 {
+        1
+    } else {
+        2
+    };
+    let t1 = (bn + 1) % 3;
+    let t2 = (bn + 2) % 3;
+    let b1 = axis_get(b.half, t1);
+    let b2 = axis_get(b.half, t2);
+    if a_idx == 0 {
+        (most(b1, 0.10), most(b2, 0.10))
+    } else {
+        let d1 = abs_v(a.axes.to_local(b.axes.cols[t1]));
+        let d2 = abs_v(a.axes.to_local(b.axes.cols[t2]));
+        (most(least(d1.dot(a.half), b1), 0.10), most(least(d2.dot(a.half), b2), 0.10))
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -106,10 +171,13 @@ pub struct Joint {
     pub at_a: Vec3,
     pub at_b: Vec3,
     pub normal_b: Vec3,
+    pub arm1: f32,
+    pub arm2: f32,
     pub rest: Quat,
     pub force: f32,
     pub torque: f32,
     pub turn: f32,
+    pub damage: f32,
     pub bend: f32,
     pub figure: i32,
     pub limp: bool,
@@ -196,6 +264,8 @@ pub struct JointRow {
     pub limp: bool,
     pub push: Vec3,
     pub twist: Vec3,
+    pub push_total: Vec3,
+    pub twist_total: Vec3,
     pub axis: Vec3,
     pub room: f32,
     pub stop_mass: f32,
@@ -256,6 +326,7 @@ pub struct World {
     pub parent: Vec<usize>,
     pub mass: Vec<Mass>,
     pub shift: Vec<Shift>,
+    pub beam_loads: Vec<BeamLoad>,
     pub contacts: Vec<ContactRow>,
     pub points: Vec<PointRow>,
     pub rows: Vec<JointRow>,
@@ -267,6 +338,7 @@ impl World {
         self.bodies.push(Body { live: true, awake: false, friction: 0.6, axes: axes_of(Quat::default()), ..Body::default() });
         self.motion.push(Motion::default());
         self.mass.push(Mass::default());
+        self.beam_loads.push(BeamLoad::default());
     }
 
     pub fn is_live(&self, i: usize) -> bool {
@@ -316,6 +388,7 @@ impl World {
         self.bodies.push(b);
         self.motion.push(Motion { v: velocity, w: Vec3::default() });
         self.mass.push(Mass::default());
+        self.beam_loads.push(BeamLoad::default());
         let idx = self.bodies.len() - 1;
         self.refresh(idx);
         self.grid_fresh = false;
@@ -323,10 +396,66 @@ impl World {
         idx as i32 - 1
     }
 
-    pub fn add_chunk(&mut self, from: usize, offset: Vec3, half: Vec3, density: f32) -> i32 {
+    pub fn add_chunk(&mut self, from: usize, offset: Vec3, half: Vec3, density: f32, strength: f32, spall: f32) -> i32 {
         let whole = self.bodies[from];
-        let v = self.motion[from].v;
-        self.add(Body { at: whole.at + whole.axes.mul_vec(offset), turn: whole.turn, half, friction: 0.6, ..Body::default() }, density, v)
+        let world_off = whole.axes.mul_vec(offset);
+        let mut v = self.motion[from].v + self.motion[from].w.cross(world_off);
+        if spall > 0.0 {
+            let len = length(world_off);
+            if len > 1e-4 {
+                v = v + world_off * (spall / len);
+            }
+        }
+        let w = self.motion[from].w;
+        let s = self.add(Body { at: whole.at + world_off, turn: whole.turn, half, friction: 0.6, strength, ..Body::default() }, density, v);
+        if s >= 0 {
+            self.motion[s as usize + 1].w = w;
+        }
+        s
+    }
+
+    pub fn transfer_joints(&mut self, parent: usize, child0: usize, child1: usize, axis: usize, split_coord: f32) {
+        let p_at = self.bodies[parent].at;
+        let p_axes = self.bodies[parent].axes;
+        let mut changed = false;
+        let mut to_wake = Vec::new();
+        for idx in 0..self.joints.len() {
+            let j = self.joints[idx];
+            if (j.a != parent && j.b != parent) || j.force < 10000.0 {
+                continue;
+            }
+            let on_a = j.a == parent;
+            let at_p = if on_a { j.at_a } else { j.at_b };
+            let target = if axis_get(at_p, axis) < split_coord { child0 } else { child1 };
+            if target == 0 || !self.is_live(target) {
+                continue;
+            }
+            let world_at = p_at + p_axes.mul_vec(at_p);
+            let new_at = self.bodies[target].axes.to_local(world_at - self.bodies[target].at);
+            let (new_a, new_b) = if on_a { (target, j.b) } else { (j.a, target) };
+            let (arm1, arm2) = joint_arms(new_a, &self.bodies[new_a], &self.bodies[new_b], j.normal_b);
+            let jm = &mut self.joints[idx];
+            if on_a {
+                jm.a = target;
+                jm.at_a = new_at;
+            } else {
+                jm.b = target;
+                jm.at_b = new_at;
+            }
+            jm.arm1 = arm1;
+            jm.arm2 = arm2;
+            if new_a > 0 {
+                to_wake.push(new_a);
+            }
+            to_wake.push(new_b);
+            changed = true;
+        }
+        for w in to_wake {
+            self.wake(w);
+        }
+        if changed {
+            self.links_fresh = false;
+        }
     }
 
     pub fn remove(&mut self, i: usize) {
@@ -355,16 +484,20 @@ impl World {
         } else {
             v3(0.0, 0.0, if at_b.z < 0.0 { 1.0 } else { -1.0 })
         };
+        let (arm1, arm2) = joint_arms(a, &p, &q, normal_b);
         self.joints.push(Joint {
             a,
             b,
             at_a: p.axes.to_local(at - p.at),
             at_b,
             normal_b,
+            arm1,
+            arm2,
             rest: mul_quat(reversed(p.turn), q.turn),
             force,
             torque,
             turn,
+            damage: 0.0,
             bend: 2.0 * sin(bend * 0.5),
             figure,
             limp: false,

@@ -8,8 +8,8 @@ use std::cell::RefCell;
 use std::f32::consts::{PI, TAU};
 
 const SHADOW_SIZE: i32 = 2048;
-const THING: usize = 19;
-const INST: usize = 20;
+const THING: usize = 21;
+const INST: usize = 22;
 const CUBE_CORNERS: i32 = 36;
 const RINGS: usize = 12;
 const SIDES: usize = 18;
@@ -237,8 +237,8 @@ impl Graphics {
         gl_vertex_attrib_pointer(3, 4, FLOAT, false, stride, start + 12);
         gl_vertex_attrib_pointer(4, 3, FLOAT, false, stride, start + 28);
         gl_vertex_attrib_pointer(5, 4, FLOAT, false, stride, start + 40);
-        gl_vertex_attrib_pointer(6, 3, FLOAT, false, stride, start + 56);
-        gl_vertex_attrib_pointer(7, 3, FLOAT, false, stride, start + 68);
+        gl_vertex_attrib_pointer(6, 4, FLOAT, false, stride, start + 56);
+        gl_vertex_attrib_pointer(7, 4, FLOAT, false, stride, start + 72);
         gl_draw_arrays_instanced(TRIANGLES, first, count, n);
     }
 
@@ -254,7 +254,10 @@ impl Graphics {
         };
         self.list[to + 10..to + 13].copy_from_slice(&colour);
         self.list[to + 13] = if kind == LOOK_GLASS { GLASS_ALPHA } else { 1.0 };
-        self.list[to + 14..to + 20].copy_from_slice(&self.input[from + 13..from + 19]);
+        self.list[to + 14..to + 17].copy_from_slice(&self.input[from + 13..from + 16]);
+        self.list[to + 17] = self.input[from + 19];
+        self.list[to + 18..to + 21].copy_from_slice(&self.input[from + 16..from + 19]);
+        self.list[to + 21] = self.input[from + 20];
     }
 
     fn frame(&mut self, count: usize, width: i32, height: i32) {

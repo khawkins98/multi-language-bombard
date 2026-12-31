@@ -3,7 +3,8 @@
 
 use crate::matrix::{Sym3, abs_v, at_arm, inverse, least, length, most, mul_quat, reversed, unit_quat};
 use crate::world::{
-    Body, ContactRow, JointRow, Manifold, Mass, Meeting, Motion, PER_SUB, PointRow, Row, STEP, SUB, SUBSTEPS, Shift, Softness, Touch, World,
+    BeamLoad, Body, ContactRow, JointRow, Manifold, Mass, Meeting, Motion, PER_SUB, PointRow, Row, STEP, SUB, SUBSTEPS, Shift, Softness,
+    Touch, World, axis_get, is_beam, long_axis,
 };
 use math::{Quat, Vec3, v3};
 
@@ -87,7 +88,7 @@ fn deposit_face_load(p: &mut Body, out_world: Vec3, lp: Vec3, force: f32) {
     }
 }
 
-fn deposit_face_strain(p: &mut Body, at: Vec3, part: f32) {
+fn deposit_face_strain(p: &mut Body, at: Vec3, part: f32, dmg: f32) {
     let ux = (at.x / most(p.half.x, 1e-4)).clamp(-1.0, 1.0);
     let uy = (at.y / most(p.half.y, 1e-4)).clamp(-1.0, 1.0);
     let uz = (at.z / most(p.half.z, 1e-4)).clamp(-1.0, 1.0);
@@ -98,6 +99,46 @@ fn deposit_face_strain(p: &mut Body, at: Vec3, part: f32) {
     p.face_strain[4] = most(p.face_strain[4], part * most(uy, 0.0));
     p.face_strain[5] = most(p.face_strain[5], part * most(uz, 0.0));
     p.strain = most(p.strain, part);
+    p.joint_damage = most(p.joint_damage, dmg);
+}
+
+fn add_beam_load(b: &Body, bl: &mut BeamLoad, f_world: Vec3, tau_world: Vec3, at_local: Vec3) {
+    if !is_beam(b) {
+        return;
+    }
+    let fl = b.axes.to_local(f_world);
+    let tl = b.axes.to_local(tau_world);
+    let la = long_axis(b.half);
+    let t1 = (la + 1) % 3;
+    let t2 = (la + 2) % 3;
+    let h = most(axis_get(b.half, la), 1e-4);
+    let x = axis_get(at_local, la);
+    let u = (x / h).clamp(-1.0, 1.0);
+    let f1 = axis_get(fl, t1);
+    let f2 = axis_get(fl, t2);
+    let m1 = x * f1 + axis_get(tl, t2);
+    let m2 = x * f2 - axis_get(tl, t1);
+    let bin = if u >= 0.6 {
+        7
+    } else if u >= 0.4 {
+        6
+    } else if u >= 0.2 {
+        5
+    } else if u >= 0.0 {
+        4
+    } else if u >= -0.2 {
+        3
+    } else if u >= -0.4 {
+        2
+    } else if u >= -0.6 {
+        1
+    } else {
+        0
+    };
+    bl.f1[bin] += f1;
+    bl.f2[bin] += f2;
+    bl.m1[bin] += m1;
+    bl.m2[bin] += m2;
 }
 
 impl World {
@@ -156,7 +197,7 @@ impl World {
     }
 
     fn prepare_joints(&mut self) {
-        let (strong, weak, limp) = (softness(75.0, 4.0), softness(35.0, 4.0), softness(1.0, 1.0));
+        let (strong, weak, limp) = (softness(75.0, 4.0), softness(35.0, 4.0), softness(1.0, 2.0));
         self.rows.clear();
         for (i, j) in self.joints.iter().enumerate() {
             if !self.bodies[j.b].awake {
@@ -170,7 +211,14 @@ impl World {
             let per_mass = ma.per_mass + mb.per_mass;
             let tilt = v3(off.x * side, off.y * side, off.z * side);
             let per_turn = ma.per_inertia + mb.per_inertia;
-            let hold = if j.force < 10000.0 { weak } else { strong };
+            let hold = if j.damage > 0.0 {
+                let base_hz = if j.force < 10000.0 { 35.0 } else { 75.0 };
+                softness(base_hz * (1.0 - 0.25 * j.damage), 4.0)
+            } else if j.force < 10000.0 {
+                weak
+            } else {
+                strong
+            };
             let mut r = JointRow {
                 a: j.a,
                 b: j.b,
@@ -189,7 +237,7 @@ impl World {
                 spring: if j.limp {
                     limp
                 } else if j.turn > 0.0 {
-                    softness(j.turn, 1.0)
+                    softness(j.turn, 2.0)
                 } else {
                     hold
                 },
@@ -197,6 +245,8 @@ impl World {
                 limp: j.limp,
                 push: j.push,
                 twist: j.twist,
+                push_total: Vec3::default(),
+                twist_total: Vec3::default(),
                 ..JointRow::default()
             };
             if j.limp {
@@ -236,6 +286,10 @@ impl World {
             self.solve_contacts(false);
             for p in &mut self.points {
                 p.total += p.row.impulse;
+            }
+            for r in &mut self.rows {
+                r.push_total = r.push_total + r.push;
+                r.twist_total = r.twist_total + r.twist;
             }
         }
         self.bounce();
@@ -281,14 +335,14 @@ impl World {
             }
             if r.limp {
                 let (room, closing) = (r.room - r.axis.dot(turned_by), r.axis.dot(b.w - a.w));
-                let bias = if room > 0.0 {
-                    room * PER_SUB
+                let (bias, mass, give) = if room > 0.0 {
+                    (room * PER_SUB, 1.0, 0.0)
                 } else if biased {
-                    room * r.hold.bias
+                    (r.hold.mass * room * r.hold.bias, r.hold.mass, r.hold.impulse)
                 } else {
-                    0.0
+                    (0.0, 1.0, 0.0)
                 };
-                let p = most(r.stop + r.stop_mass * (closing - bias), 0.0) - r.stop;
+                let p = most(r.stop + r.stop_mass * (mass * closing - bias) - give * r.stop, 0.0) - r.stop;
                 r.stop += p;
                 a.w = a.w + ma.per_inertia * (r.axis * p);
                 b.w = b.w - mb.per_inertia * (r.axis * p);
@@ -318,7 +372,7 @@ impl World {
                 if gap > 0.0 {
                     bias = gap * PER_SUB;
                 } else if biased {
-                    bias = most(contact.mass * gap * contact.bias, -PUSH_OUT);
+                    bias = most(contact.mass * least(gap + 0.001, 0.0) * contact.bias, -PUSH_OUT);
                     mass = contact.mass;
                     give = contact.impulse;
                 }
@@ -377,6 +431,12 @@ impl World {
             b.face_strain = [0.0; 6];
             b.peak_force = 0.0;
             b.peak_along = 0.0;
+            b.bend_stress = 0.0;
+            b.bend_along = 0.0;
+            b.joint_damage = 0.0;
+            if is_beam(b) {
+                self.beam_loads[i] = BeamLoad::default();
+            }
         }
         self.touches.clear();
         for c in &self.contacts {
@@ -415,11 +475,14 @@ impl World {
             }
             self.bodies[c.a].load += pressed * (0.5 / STEP);
             self.bodies[c.b].load += pressed * (0.5 / STEP);
+            let f_world = c.normal * force;
             if c.a > 0 {
                 let lp_a = self.bodies[c.a].axes.to_local(mid_w - self.bodies[c.a].at);
                 deposit_face_load(&mut self.bodies[c.a], c.normal, lp_a, force);
+                add_beam_load(&self.bodies[c.a], &mut self.beam_loads[c.a], -f_world, Vec3::default(), lp_a);
             }
             deposit_face_load(&mut self.bodies[c.b], -c.normal, mid_b, force);
+            add_beam_load(&self.bodies[c.b], &mut self.beam_loads[c.b], f_world, Vec3::default(), mid_b);
             for idx in [c.a, c.b] {
                 if !self.bodies[idx].ball {
                     continue;
@@ -452,39 +515,142 @@ impl World {
         let mut limp = Vec::new();
         let mut lost = false;
         for r in &self.rows {
+            let (ja, jb, at_a, at_b) = {
+                let j = &mut self.joints[r.joint];
+                j.push = r.push;
+                j.twist = r.twist;
+                j.stop = r.stop;
+                (j.a, j.b, j.at_a, j.at_b)
+            };
+            let f_avg = r.push_total * (1.0 / STEP);
+            let tau_avg = r.twist_total * (1.0 / STEP);
+            if ja > 0 {
+                add_beam_load(&self.bodies[ja], &mut self.beam_loads[ja], -f_avg, -tau_avg, at_a);
+            }
+            add_beam_load(&self.bodies[jb], &mut self.beam_loads[jb], f_avg, tau_avg, at_b);
+
             let j = &mut self.joints[r.joint];
-            j.push = r.push;
-            j.twist = r.twist;
-            j.stop = r.stop;
             let f = r.push * PER_SUB;
-            let n = self.bodies[j.b].axes.mul_vec(j.normal_b);
+            let tau = r.twist * PER_SUB;
+            let b_axes = self.bodies[j.b].axes;
+            let n = b_axes.mul_vec(j.normal_b);
             let f_n = f.dot(n);
             let compression = most(f_n, 0.0);
             let tension = most(-f_n, 0.0);
             let shear = length(f - n * f_n);
+            let torque_mag = length(tau);
             let force_limit = if j.limp { j.force * LIMP_FORCE } else { j.force };
-            let pull = most(most(tension / force_limit, shear / (force_limit * 0.85)), compression / (force_limit * 1.25));
-            let bend = if j.limp { 0.0 } else { length(r.twist) * PER_SUB / j.torque };
-            let mut part = most(pull, bend);
+            let health = if j.limp { 1.0 } else { most(1.0 - j.damage, 0.05) };
+            let f_cap = force_limit * health;
+            let bn = if j.normal_b.x.abs() > 0.5 {
+                0
+            } else if j.normal_b.y.abs() > 0.5 {
+                1
+            } else {
+                2
+            };
+            let tau_b = b_axes.to_local(tau);
+            let p1 = axis_get(tau_b, (bn + 1) % 3) / j.arm2;
+            let p2 = axis_get(tau_b, (bn + 2) % 3) / j.arm1;
+            let pry_force = (p1 * p1 + p2 * p2).sqrt();
+            let pry_tension = if j.limp { 0.0 } else { most(pry_force - compression, 0.0) };
+            let tension_r = (tension + pry_tension) / f_cap;
+            let shear_cap = f_cap * 0.70 + 0.65 * compression;
+            let shear_r = shear / shear_cap;
+            let comp_r = compression / (f_cap * 2.5);
+            let bend_r = if j.limp { 0.0 } else { torque_mag / (j.torque * health + compression * least(j.arm1, j.arm2)) };
+            let mut part = most(most(tension_r, shear_r), most(comp_r, bend_r));
             if self.held {
                 part = least(part, 1.0);
-            } else if part >= 1.0 {
-                if j.figure >= 0 && !j.limp {
-                    limp.push(j.figure);
-                } else {
-                    let b = &self.bodies[j.b];
-                    self.snapped_at = b.at + b.axes.mul_vec(j.at_b);
-                    self.snapped += 1;
-                    self.broken += 1;
-                    j.force = 0.0;
-                    lost = true;
-                    continue;
+            } else {
+                let mut broke = part >= 1.0;
+                if !broke && j.figure < 0 && part > 0.70 {
+                    j.damage = least(j.damage + (part - 0.70) * 0.8, 1.0);
+                    if j.damage >= 1.0 {
+                        broke = true;
+                    }
+                }
+                if broke {
+                    if j.figure >= 0 && !j.limp {
+                        limp.push(j.figure);
+                    } else {
+                        let b = &self.bodies[j.b];
+                        self.snapped_at = b.at + b.axes.mul_vec(j.at_b);
+                        self.snapped += 1;
+                        self.broken += 1;
+                        j.force = 0.0;
+                        lost = true;
+                        continue;
+                    }
                 }
             }
+            let dmg = j.damage;
             if j.a > 0 {
-                deposit_face_strain(&mut self.bodies[j.a], j.at_a, part);
+                deposit_face_strain(&mut self.bodies[j.a], j.at_a, part, dmg);
             }
-            deposit_face_strain(&mut self.bodies[j.b], j.at_b, part);
+            deposit_face_strain(&mut self.bodies[j.b], j.at_b, part, dmg);
+        }
+        const STATIONS: [f32; 7] = [-0.6, -0.4, -0.2, 0.0, 0.2, 0.4, 0.6];
+        for &i in &self.awake_list {
+            let b = &mut self.bodies[i];
+            if !b.live || b.ball || b.strength <= 0.0 {
+                continue;
+            }
+            if is_beam(b) {
+                let bl = &self.beam_loads[i];
+                let la = long_axis(b.half);
+                let t1 = (la + 1) % 3;
+                let t2 = (la + 2) % 3;
+                let h = axis_get(b.half, la);
+                let (mut f1_tot, mut f2_tot, mut t1_tot, mut t2_tot) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
+                for k in 0..8 {
+                    f1_tot += bl.f1[k];
+                    f2_tot += bl.f2[k];
+                    t1_tot += bl.m1[k];
+                    t2_tot += bl.m2[k];
+                }
+                let h1 = most(axis_get(b.half, t1), 0.08);
+                let h2 = most(axis_get(b.half, t2), 0.08);
+                let inv_m1 = 1.0 / (0.65 * b.strength * h1);
+                let inv_m2 = 1.0 / (0.65 * b.strength * h2);
+                let v_cap = 0.75 * b.strength;
+                let inv_v2 = 1.0 / (v_cap * v_cap);
+                let (mut f1_pre, mut f2_pre, mut m1_pre, mut m2_pre) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
+                let (mut best_r2, mut best_s) = (0.0_f32, 0.0_f32);
+                for (k, &s) in STATIONS.iter().enumerate() {
+                    f1_pre += bl.f1[k];
+                    f2_pre += bl.f2[k];
+                    m1_pre += bl.m1[k];
+                    m2_pre += bl.m2[k];
+                    let op = 1.0 + s;
+                    let op2 = op * op;
+                    let half_op = 0.5 * op;
+                    let q_f = 0.25 * h * op2;
+                    let q_t = 0.25 * op2 * (2.0 - s);
+                    let v1 = f1_pre - half_op * f1_tot;
+                    let v2 = f2_pre - half_op * f2_tot;
+                    let mm1 = (m1_pre - s * h * f1_pre) + q_f * f1_tot - q_t * t1_tot;
+                    let mm2 = (m2_pre - s * h * f2_pre) + q_f * f2_tot - q_t * t2_tot;
+                    let bm1 = mm1 * inv_m1;
+                    let bm2 = mm2 * inv_m2;
+                    let r2 = most(bm1 * bm1 + bm2 * bm2, (v1 * v1 + v2 * v2) * inv_v2);
+                    if r2 > best_r2 {
+                        best_r2 = r2;
+                        best_s = s;
+                    }
+                }
+                b.bend_stress = best_r2.sqrt();
+                b.bend_along = best_s;
+            }
+            if !self.held {
+                let health = most(1.0 - b.fatigue, 0.05);
+                let eff_crush = (b.load / b.strength) / health;
+                let eff_flex = b.bend_stress / health;
+                let peak = most(eff_crush, eff_flex);
+                if peak > 0.70 && peak < 1.0 {
+                    b.fatigue = least(b.fatigue + (peak - 0.70) * 0.6, 1.0);
+                }
+            }
         }
         if lost {
             self.joints.retain(|j| j.force != 0.0);

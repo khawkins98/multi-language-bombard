@@ -95,6 +95,7 @@ pub struct Part {
     pub live: bool,
     /// A shot that has already done its damage.
     pub spent: bool,
+    pub generation: u8,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -194,7 +195,7 @@ impl Game {
         // A small repeatable variation, so neighbouring pieces read as separate.
         let shade = m.shade + (slot * 37 % 11) as f32 * 0.012;
         let mass = if material == Material::Dummy { 0.0 } else { 8.0 * half.x * half.y * half.z * m.density };
-        self.parts.push(Part { half, mass, shade, material, look: m.look, live: true, spent: false });
+        self.parts.push(Part { half, mass, shade, material, look: m.look, live: true, spent: false, generation: 0 });
         slot
     }
 
@@ -312,6 +313,7 @@ impl Game {
                 look: Look::Shot,
                 live: true,
                 spent: false,
+                generation: 0,
             });
         }
         self.reload = RELOAD_STEPS;
@@ -331,12 +333,12 @@ impl Game {
     // ------------------------------------------------------------ damage
 
     /// Adds a smaller piece of a part, if there is room for it.
-    fn add_chunk(&mut self, slot: Slot, at: Vec3, half: Vec3) {
+    fn add_chunk(&mut self, slot: Slot, at: Vec3, half: Vec3, spall: f32) {
         let part = self.parts[slot];
         let density = part.material.spec().density;
-        if phys::chunk(slot, at, half, density).is_some() {
+        if phys::chunk(slot, at, half, density, 0.0, spall).is_some() {
             let mass = 8.0 * half.x * half.y * half.z * density;
-            self.parts.push(Part { half, mass, material: Material::Rubble, ..part });
+            self.parts.push(Part { half, mass, material: Material::Rubble, generation: 2, ..part });
         }
     }
 
@@ -346,7 +348,7 @@ impl Game {
     }
 
     /// Swaps a part for a grid of smaller pieces of itself.
-    fn split(&mut self, slot: Slot, [nx, ny, nz]: [i32; 3]) {
+    fn split(&mut self, slot: Slot, [nx, ny, nz]: [i32; 3], spall: f32) {
         let whole = self.parts[slot].half;
         let half = v3(whole.x / nx as f32, whole.y / ny as f32, whole.z / nz as f32);
         let small = half * 0.96; // A little space, so the pieces do not start out pressed together.
@@ -354,7 +356,7 @@ impl Game {
             for y in 0..ny {
                 for z in 0..nz {
                     let at = |i: i32, n: i32, half: f32| (2 * i + 1 - n) as f32 * half;
-                    self.add_chunk(slot, v3(at(x, nx, half.x), at(y, ny, half.y), at(z, nz, half.z)), small);
+                    self.add_chunk(slot, v3(at(x, nx, half.x), at(y, ny, half.y), at(z, nz, half.z)), small, spall);
                 }
             }
         }
@@ -364,21 +366,45 @@ impl Game {
     /// Breaks a brick or a pane in two along its length, and into this many layers.
     fn halve(&mut self, slot: Slot, layers: i32) {
         let half = self.parts[slot].half;
-        self.split(slot, if half.x > half.z { [2, layers, 1] } else { [1, layers, 2] });
+        self.split(slot, if half.x > half.z { [2, layers, 1] } else { [1, layers, 2] }, 0.0);
     }
 
-    /// Splits a brick or beam at normalized position `t` in `[-0.6, 0.6]` along `axis`.
-    fn split_at(&mut self, slot: Slot, axis: usize, t: f32) {
-        let whole = self.parts[slot].half;
+    /// Splits a brick, stone or beam at normalized position `t` in `[-0.6, 0.6]` along `axis`.
+    fn split_at(&mut self, slot: Slot, axis: usize, t: f32, transfer_joints: bool) {
+        let part = self.parts[slot];
+        let whole = part.half;
         let full = axis_get(whole, axis);
         let halves = [0.5 * (1.0 + t) * full, 0.5 * (1.0 - t) * full];
         let offsets = [0.5 * (t - 1.0) * full, 0.5 * (t + 1.0) * full];
+        let m = part.material.spec();
+        let allow_resplit = transfer_joints && (part.generation + 1 < 2) && (self.parts.len() < 10000);
+        let mut children: [Option<Slot>; 2] = [None, None];
         for k in 0..2 {
             let mut offset = Vec3::default();
             axis_set(&mut offset, axis, offsets[k]);
             let mut half_k = whole;
             axis_set(&mut half_k, axis, halves[k]);
-            self.add_chunk(slot, offset, half_k * 0.96);
+            let small = half_k * 0.96;
+            let child_h = small.x.max(small.y.max(small.z));
+            let keep_mat = allow_resplit && child_h >= 0.35;
+            let strength = if keep_mat { m.strength } else { 0.0 };
+            if let Some(child) = phys::chunk(slot, offset, small, m.density, strength, 0.0) {
+                let mass = 8.0 * small.x * small.y * small.z * m.density;
+                self.parts.push(Part {
+                    half: small,
+                    mass,
+                    shade: part.shade,
+                    material: if keep_mat { part.material } else { Material::Rubble },
+                    look: part.look,
+                    live: true,
+                    spent: false,
+                    generation: if keep_mat { part.generation + 1 } else { 2 },
+                });
+                children[k] = Some(child);
+            }
+        }
+        if transfer_joints {
+            phys::transfer_joints(slot, children[0], children[1], axis, t * full);
         }
         self.remove(slot);
     }
@@ -399,7 +425,7 @@ impl Game {
                 self.halve(slot, 1);
             } else {
                 for (x, y) in [(-0.11, -0.11), (0.11, -0.11), (-0.11, 0.11), (0.11, 0.11)] {
-                    self.add_chunk(slot, v3(x, y, 0.0), v3(0.1, 0.1, 0.1));
+                    self.add_chunk(slot, v3(x, y, 0.0), v3(0.1, 0.1, 0.1), 0.0);
                 }
                 self.remove(slot);
             }
@@ -435,11 +461,12 @@ impl Game {
         }
     }
 
-    /// Glass shatters, bricks split, and long beams snap when the load on them passes their strength.
+    /// Glass shatters, brick and stone crush or split, and long beams snap when overloaded.
     fn take_crushed(&mut self) {
         let mut buffer = [phys::Crushed::default(); 256];
         let (mut panes, mut last_glass) = (0, Vec3::default());
         let (mut beams, mut last_beam) = (0, Vec3::default());
+        let (mut masonry, mut last_masonry) = (0, Vec3::default());
         for record in phys::crushed(&mut buffer) {
             let slot = record.slot();
             let part = self.parts[slot];
@@ -452,15 +479,34 @@ impl Game {
                     panes += 1;
                     last_glass = self.poses[slot].at;
                 }
-                Material::Brick => {
-                    let axis = long_axis(part.half);
-                    self.split_at(slot, axis, record.split_along);
-                    self.cracked += 1;
+                Material::Brick | Material::Stone => {
+                    let h = part.half;
+                    let axis = long_axis(h);
+                    if record.mode > 0.5 && self.parts.len() < 10000 {
+                        let min_axis = if h.x <= h.y && h.x <= h.z {
+                            0
+                        } else if h.y <= h.z {
+                            1
+                        } else {
+                            2
+                        };
+                        let grid =
+                            [if min_axis == 0 { 1 } else { 2 }, if min_axis == 1 { 1 } else { 2 }, if min_axis == 2 { 1 } else { 2 }];
+                        self.split(slot, grid, 1.8);
+                        self.cracked += 1;
+                        masonry += 1;
+                        last_masonry = self.poses[slot].at;
+                    } else if axis_get(h, axis) >= 0.2 {
+                        self.split_at(slot, axis, record.split_along, true);
+                        self.cracked += 1;
+                        masonry += 1;
+                        last_masonry = self.poses[slot].at;
+                    }
                 }
                 Material::Timber => {
                     let axis = long_axis(part.half);
-                    if axis_get(part.half, axis) >= 0.4 {
-                        self.split_at(slot, axis, record.split_along);
+                    if axis_get(part.half, axis) >= 0.35 {
+                        self.split_at(slot, axis, record.split_along, true);
                         beams += 1;
                         last_beam = self.poses[slot].at;
                     }
@@ -473,6 +519,9 @@ impl Game {
         }
         if beams > 0 {
             play(Sound::Snap, 5000.0 * beams as f32, last_beam);
+        }
+        if masonry > 0 {
+            play(Sound::Crack, 12000.0 * masonry as f32, last_masonry);
         }
     }
 

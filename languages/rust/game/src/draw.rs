@@ -11,7 +11,7 @@ const LOOK_RANGE: f32 = 23.5;
 #[derive(Default)]
 pub struct DrawingList {
     things: Vec<Thing>,
-    stress: Vec<[f32; 6]>,
+    stress: Vec<[f32; 8]>,
 }
 
 impl DrawingList {
@@ -42,14 +42,13 @@ impl DrawingList {
         self.things.push(Thing::new(v3(0.0, -1.0, 0.0), Quat::default(), v3(150.0, 1.0, 150.0), 0.66, Shape::Box, Look::Ground));
         self.put_cannon(game);
         self.stress.clear();
-        self.stress.resize(game.parts.len(), [page::NO_STRESS; 6]);
-        if show_stress {
-            phys::stress(&mut self.stress);
-        }
+        self.stress.resize(game.parts.len(), [0.0; 8]);
+        phys::stress(&mut self.stress);
         let live = game.parts.iter().zip(&game.poses).zip(&self.stress).filter(|((part, _), _)| part.live);
         self.things.extend(live.map(|((part, pose), &stress)| {
             let shape = if matches!(part.material, Material::Shot(_)) { Shape::Ball } else { Shape::Box };
-            Thing::new(pose.at, pose.turn, part.half, part.shade, shape, part.look).stressed(stress)
+            let thing = Thing::new(pose.at, pose.turn, part.half, part.shade, shape, part.look);
+            if show_stress { thing.stressed(stress) } else { thing.damaged(stress[7]) }
         }));
         let eye = v3(
             game.eye.x - sin(game.yaw) * (game.kick * 0.12),
