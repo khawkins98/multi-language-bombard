@@ -34,7 +34,7 @@ const fail = (error) => {
 
 let stopped = false, swapping = false;
 let game = null, physics = null;
-const chosen = { game: "blood", physics: "box3d", graphics: "js" };
+const chosen = { game: "blood", physics: "blood", graphics: "js" };
 const graphics = {}; // Each kind once it has been used.
 let level = 0, endless = false, shot = 0;
 // Everything the player did since the level started, so that it can be done again. Other physics takes longer or shorter to
@@ -375,16 +375,15 @@ const row = (name, note, cells) => element("tr", {}, element("th", { scope: "row
 async function openCompare() {
     $("compare").showModal();
     const langs = PARTS.game;
-    const [games, phys, gfx, box3d] = await Promise.all([
+    const [games, phys, gfx] = await Promise.all([
         Promise.all(langs.map((c) => fetchPart("game", c))),
         Promise.all(langs.map((c) => fetchPart("physics", c))),
         Promise.all(langs.map((c) => fetchPart("graphics", c))),
-        fetchPart("physics", "box3d"),
     ]);
     if ($("results").children.length === 0) {
         $("results").append(
             row("Game download", "compressed WebAssembly", games.map((f) => kb(f.zipped ?? f.size))),
-            row("Physics download", `compressed (Box3D: ${kb(box3d.zipped ?? box3d.size)})`, phys.map((f) => kb(f.zipped ?? f.size))),
+            row("Physics download", "compressed WebAssembly", phys.map((f) => kb(f.zipped ?? f.size))),
             row("Graphics download", "compressed (JavaScript is in the page)", gfx.map((f) => kb(f.zipped ?? f.size))),
         );
     }
@@ -406,9 +405,9 @@ async function runCompare() {
     let done = 0;
     const tick = () => { run.textContent = `${Math.round((++done / runs) * 100)}% done`; };
 
-    const played = await compare(code.game, code.physics.box3d, 3, tick);
+    const played = await compare(code.game, code.physics.cpp, 3, tick);
     const fell = await comparePhysics(code.physics, code.game.cpp, COLLAPSES.small, 2, tick);
-    const drawn = await compareGraphics(screens, code.game.cpp, code.physics.box3d, 2, tick);
+    const drawn = await compareGraphics(screens, code.game.cpp, code.physics.cpp, 2, tick);
     const mixed = await compareMixes(Object.fromEntries(langs.map((l) => [l, { game: code.game[l], physics: code.physics[l], graphics: screens[l] }])), 2, tick);
 
     while ($("results").children.length > 3) $("results").lastChild.remove();
@@ -420,9 +419,9 @@ async function runCompare() {
     for (const { key, name, unit, note } of MEASURES) {
         if (played.blood[key] !== undefined) add(name, note, played, key, unit); // Missing when this browser's clock is too coarse for it.
     }
-    add("Own physics, collapse", `each step as the small manor comes down (Box3D: ${short(fell.box3d.collapse)} ms)`, fell, "collapse", "ms");
-    add("Own physics, rubble", `each step once it is down (Box3D: ${short(fell.box3d.rubble)} ms)`, fell, "rubble", "ms");
-    add("Own graphics", `one frame, without WebGL's share (JavaScript: ${short(drawn.js.frame * 1000)} µs)`, drawn, "frame", "µs", 1000);
+    add("Physics, collapse", "each step as the small manor comes down", fell, "collapse", "ms");
+    add("Physics, rubble", "each step once it is down", fell, "rubble", "ms");
+    add("Graphics", `one frame, without WebGL's share (JavaScript: ${short(drawn.js.frame * 1000)} µs)`, drawn, "frame", "µs", 1000);
     add("All three", "one step and one frame as the small manor comes down", mixed, "whole", "ms");
     $("results").append(row("Memory", "all three, after that", langs.map((l) => `${(mixed[l].memory / 1048576).toFixed(1)} MB`)));
     $("how").textContent = "Lower is better. At 60 frames a second, a frame has 16.7 ms. ± is how far apart repeats of the same test were, so ignore gaps smaller than that.";

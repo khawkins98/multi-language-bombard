@@ -7,12 +7,12 @@ all three languages produce the same numbers to the last bit.
 
 ## Run it
 
-You need Node 24, Git, CMake, curl, [Emscripten](https://emscripten.org/) 5.0.7 in
+You need Node 24, Git, curl, [Emscripten](https://emscripten.org/) 5.0.7 in
 `~/emsdk` (or set `EMSDK`), and Rust 1.94 with its `wasm32-unknown-unknown` target.
 Blood comes ready-built for Apple silicon Macs and for Linux.
 
 ```sh
-languages/tools/setup.sh           # once: fetches Blood and Box3D into .tools/
+languages/tools/setup.sh           # once: fetches Blood into .tools/
 languages/tools/build.sh           # or name some: build.sh blood rust
 node languages/tools/serve.mjs     # prints the address for this Mac and for phones on its Wi-Fi
 ```
@@ -34,7 +34,6 @@ To use your own sounds, put the files in `web/` and name them at the top of
 | Folder | What is in it |
 | --- | --- |
 | `blood/`, `cpp/`, `rust/` | One folder for each part written in that language, and shared maths |
-| `box3d/` | The physics part built on Box3D |
 | `web/` | The page, the JavaScript graphics, shaders, sound and benchmark |
 | `tools/` | Setup, build, checks and timings |
 
@@ -51,20 +50,19 @@ the C++ version take three times the memory.
 
 **Speed is not a reason to choose between them here.** Physics takes nearly all the time.
 C++ and Rust are level at it. Blood is slower on every building, by little on the small ones
-and by about 40% on the great manor. Our engines keep up with Box3D while walls are still
-joined; in loose rubble Box3D takes about a quarter less time.
+and by about 40% on the great manor.
 
 | Milliseconds, lower is better | Blood | C++ | Rust | For comparison |
 | --- | ---: | ---: | ---: | ---: |
-| Physics, small manor coming down | 1.6 | 1.5 | 1.4 | Box3D 1.5 |
-| Physics, its rubble | 2.5 | 2.2 | 2.1 | Box3D 1.7 |
-| Physics, manor coming down | 7.5 | 7.1 | 7.1 | Box3D 7.3 |
-| Physics, great manor coming down | 12 | 8.7 | 8.3 | Box3D 13 |
+| Physics, small manor coming down | 1.6 | 1.5 | 1.4 | |
+| Physics, its rubble | 2.5 | 2.2 | 2.1 | |
+| Physics, manor coming down | 7.5 | 7.1 | 7.1 | |
+| Physics, great manor coming down | 12 | 8.7 | 8.3 | |
 | Game, listing what to draw | 0.008 | 0.011 | 0.009 | |
 | Graphics, one frame | 0.039 | 0.021 | 0.016 | JavaScript 0.062 |
 | All three, small manor coming down | 1.7 | 1.4 | 1.4 | |
 | Memory for all three, small manor | 7.3 MB | 8.3 MB | 7.4 MB | |
-| Download for all three, compressed | 83 KB | 57 KB | 65 KB | Box3D alone 216 KB |
+| Download for all three, compressed | 83 KB | 57 KB | 65 KB | |
 
 At 60 frames a second, a frame has 16.7 ms. The great manor uses half of that or more on a
 fast laptop, so on a slower device it plays in slow motion.
@@ -116,9 +114,7 @@ has little to read beyond its own guide, so an upgrade may need code changes.
 - The physics was written in C++ first and then carried over, so it suits C++ best.
 - The times come from one Apple M5 Mac. No phone has been timed; the page has a button that
   times everything on the device you open it on.
-- Box3D is written to work on four numbers at a time, and ours on one. The C++ and Rust
-  compilers turn a little of ours into the same thing; Blood's does not.
 - The graphics times leave out WebGL, which is the same for all. The programs that run on
   the graphics card are shared as well, because they are written in GLSL.
-- The Box3D module has a workaround. Box3D (commit `804557e`) does not report an overloaded
-  joint when one post holds many boards, so `box3d/physics.c` checks every joint itself.
+- JavaScript stays as a lightweight graphics baseline in `web/graphics.js`. It needs no
+  WebAssembly download and serves as a reference alongside the Blood, C++ and Rust modules.

@@ -120,7 +120,7 @@ async function trace({ game: language, physics, graphics, play: index }) {
 /** The rules of the game, on one kind of physics. */
 async function rules({ game: language }) {
     const results = [], check = (ok, text) => results.push([ok, text]);
-    const game = await newGame(language, "box3d");
+    const game = await newGame(language, "cpp");
     game.start(0);
     check(!game.fire(), "no firing while the level settles");
     settle(game);
@@ -170,7 +170,7 @@ async function rules({ game: language }) {
 async function room({ game: language }) {
     const results = [];
     for (const [spare, expected] of [[0, 0], [5, 5], [40, 40]]) {
-        const real = await newPhysics("box3d");
+        const real = await newPhysics("cpp");
         let left = spare;
         const game = await newGame(language, { ...real, x: { ...real.x, phys_ball: (...a) => (left-- > 0 ? real.x.phys_ball(...a) : -1) } });
         game.start(4);
@@ -316,8 +316,7 @@ if (!isMainThread) {
         }
     });
 } else {
-    // Games play on Box3D and on one of ours. Our physics and graphics are compared by playing the C++ game on each.
-    const ours = PARTS.physics.filter((p) => p !== "box3d");
+    // Games play on C++ physics. Physics and graphics are compared by playing the C++ game on each.
     const ourGraphics = PARTS.graphics.filter((g) => g !== "js");
     const jobs = [], groups = [];
     const compare = (title, choices) => PLAYS.forEach((play, index) => {
@@ -325,12 +324,12 @@ if (!isMainThread) {
         groups.push(group);
         jobs.push(...group.runs);
     });
-    for (const physics of ["box3d", ...ours.slice(0, 1)]) compare(`Games on ${NAMES[physics]}${physics === "box3d" ? "" : " physics"}`, PARTS.game.map((game) => ({ name: NAMES[game], game, physics })));
-    if (ours.length > 1) compare("Our physics", ours.map((physics) => ({ name: NAMES[physics], game: "cpp", physics })));
-    if (ourGraphics.length > 1) compare("Our graphics", ourGraphics.map((graphics) => ({ name: NAMES[graphics], game: "cpp", physics: "box3d", graphics })));
+    compare("Games on C++ physics", PARTS.game.map((game) => ({ name: NAMES[game], game, physics: "cpp" })));
+    if (PARTS.physics.length > 1) compare("Physics", PARTS.physics.map((physics) => ({ name: NAMES[physics], game: "cpp", physics })));
+    if (ourGraphics.length > 1) compare("Graphics", ourGraphics.map((graphics) => ({ name: NAMES[graphics], game: "cpp", physics: "cpp", graphics })));
     const single = (title, list) => list.length && (groups.push({ title, runs: list }), jobs.push(...list));
     for (const game of PARTS.game) single(`${NAMES[game]} game`, [{ check: "rules", game }, { check: "room", game }]);
-    for (const physics of ["box3d", ...ours.slice(0, 1)]) single(`${NAMES[physics]} physics`, [{ check: "world", physics }, ...LEVELS.map((_, level) => ({ check: "stands", physics, level })), ...[0, 1, 2].map((level) => ({ check: "rests", physics, level, shots: [0, 1, 3, 4] })), ...[3, 4].flatMap((level) => [0, 1, 3, 4].map((shot) => ({ check: "rests", physics, level, shots: [shot] })))]);
+    single("Physics rules", [{ check: "world", physics: "cpp" }, ...LEVELS.map((_, level) => ({ check: "stands", physics: "cpp", level })), ...[0, 1, 2].map((level) => ({ check: "rests", physics: "cpp", level, shots: [0, 1, 3, 4] })), ...[3, 4].flatMap((level) => [0, 1, 3, 4].map((shot) => ({ check: "rests", physics: "cpp", level, shots: [shot] })))]);
     for (const graphics of PARTS.graphics) single(`${NAMES[graphics]} graphics`, [{ check: "drawing", graphics }]);
 
     // Longest first, so that no core is left with a long job at the end.

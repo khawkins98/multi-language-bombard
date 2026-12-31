@@ -7,7 +7,7 @@ the specification. `tools/conformance.mjs` checks it.
 | Part | Must agree to the last bit | Goes its own way |
 | --- | --- | --- |
 | Game | Blood, C++ and Rust | |
-| Physics | Blood, C++ and Rust | Box3D |
+| Physics | Blood, C++ and Rust | |
 | Graphics | Blood, C++ and Rust | JavaScript |
 
 Every module has its own memory. `web/load.js` joins them and copies the records that pass
@@ -153,9 +153,9 @@ Rules that hold for every engine:
 
 ### Our own engines
 
-Blood, C++ and Rust use one method, so that they agree. It is the method Box3D uses, written
-for one number at a time: every joint and contact is a stiff, heavily damped spring, solved
-one after another, starting from the last step's answers.
+Blood, C++ and Rust use one method, so that they agree. It is a soft-constraint solver
+written for one number at a time: every joint and contact is a stiff, heavily damped spring,
+solved one after another, starting from the last step's answers.
 
 One step:
 

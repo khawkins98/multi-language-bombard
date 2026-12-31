@@ -5,9 +5,9 @@
 
 import { SHADERS } from "./shaders.js";
 
-export const NAMES = { blood: "Blood", cpp: "C++", rust: "Rust", box3d: "Box3D", js: "JavaScript" };
+export const NAMES = { blood: "Blood", cpp: "C++", rust: "Rust", js: "JavaScript" };
 /** What each part can be. All but the JavaScript graphics are files called <part>-<choice>.wasm. */
-export const PARTS = { game: ["blood", "cpp", "rust"], physics: ["box3d", "blood", "cpp", "rust"], graphics: ["js", "blood", "cpp", "rust"] };
+export const PARTS = { game: ["blood", "cpp", "rust"], physics: ["blood", "cpp", "rust"], graphics: ["js", "blood", "cpp", "rust"] };
 export const LEVELS = ["Cottage", "Footbridge", "Watchtower", "Siege", "Small manor", "Manor", "Great manor"];
 export const SHOTS = ["Iron ball", "Boulder", "Bomb", "Bouncy ball", "Grapeshot"];
 export const SOUNDS = ["fire", "timber", "stone", "ground", "bounce", "snap", "crack", "blast", "glass"];

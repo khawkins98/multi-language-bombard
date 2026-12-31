@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the whole site into dist/, one WebAssembly file for each part. Usage: tools/build.sh [box3d] [blood] [cpp] [rust]
+# Builds the whole site into dist/, one WebAssembly file for each part. Usage: tools/build.sh [blood] [cpp] [rust]
 set -eu
 cd "$(dirname "$0")/.."
 ROOT="$PWD"; TOOLS="$ROOT/../.tools"; EMSDK="${EMSDK:-$HOME/emsdk}"
@@ -12,10 +12,6 @@ optimise() {
         --enable-nontrapping-float-to-int --enable-multivalue --enable-reference-types "$1" -o "$2"
 }
 module="--no-entry -sALLOW_MEMORY_GROWTH -sSTACK_SIZE=1MB -sERROR_ON_UNDEFINED_SYMBOLS=0 -Wno-undefined"
-
-build_box3d() {
-    "$EMSCRIPTEN/emcc" -O3 -DNDEBUG -msimd128 -Wall -Wextra -I"$TOOLS/box3d/include" box3d/physics.c "$TOOLS/box3d/libbox3d.a" $module -sINITIAL_MEMORY=8MB -o dist/physics-box3d.wasm
-}
 
 build_blood() {
     # Each part is a package of its own that shares math.blood. Blood does not follow links, so put together a copy.
@@ -45,9 +41,8 @@ build_rust() {
 # The parts do not depend on each other, so build them side by side.
 pids=""
 later() { "$@" & pids="$pids $!"; }
-for language in ${*:-box3d blood cpp rust}; do
+for language in ${*:-blood cpp rust}; do
     case "$language" in
-        box3d) later build_box3d; continue ;;
         rust) (cd rust && cargo build --quiet --release --target wasm32-unknown-unknown) ;;
     esac
     for part in game physics graphics; do
@@ -60,9 +55,9 @@ cp web/* dist/
 RUST_DOC="$(rustc --print sysroot)/share/doc/rust"
 {
     echo "Bombard's WebAssembly files contain parts of the software below."
-    for notice in "Box3D:$TOOLS/box3d/LICENSE" "Blood:$TOOLS/blood/LICENSE" "Blood, third parties:$TOOLS/blood/THIRD-PARTY-NOTICES.md" \
+    for notice in "Blood:$TOOLS/blood/LICENSE" "Blood, third parties:$TOOLS/blood/THIRD-PARTY-NOTICES.md" \
         "Blood, Unicode data:$TOOLS/blood/UNICODE-LICENSE.txt" "Rust standard library, copyright the Rust Project contributors:$RUST_DOC/licenses/MIT.txt" \
-        "Emscripten:$EMSCRIPTEN/LICENSE" "musl C library, in the C++ and Box3D files:$EMSCRIPTEN/system/lib/libc/musl/COPYRIGHT"; do
+        "Emscripten:$EMSCRIPTEN/LICENSE" "musl C library, in the C++ files:$EMSCRIPTEN/system/lib/libc/musl/COPYRIGHT"; do
         printf '\n\n======== %s\n\n' "${notice%%:*}"
         cat "${notice#*:}"
     done
