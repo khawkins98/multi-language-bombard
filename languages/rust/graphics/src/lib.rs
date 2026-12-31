@@ -2,7 +2,9 @@
 
 mod gl;
 
+use gl::*;
 use math::{Vec3, cos, sin, v3};
+use std::cell::RefCell;
 use std::f32::consts::{PI, TAU};
 
 const SHADOW_SIZE: i32 = 2048;
@@ -158,52 +160,52 @@ impl Graphics {
         let sun = v3(0.45, 0.75, 0.5).unit();
         let light = times(&ortho(34.0, 1.0, 140.0), &look(v3(-2.0 + sun.x * 70.0, 2.0 + sun.y * 70.0, 4.0 + sun.z * 70.0), -sun));
 
-        let main_id = gl::program(0, 1);
+        let main_id = gl_program(0, 1);
         let main = MainProgram {
             id: main_id,
-            u_view: gl::uniform(main_id, b"uView"),
-            u_light: gl::uniform(main_id, b"uLight"),
-            u_shadow: gl::uniform(main_id, b"uShadow"),
-            u_sun: gl::uniform(main_id, b"uSun"),
-            u_eye: gl::uniform(main_id, b"uEye"),
-            u_sky: gl::uniform(main_id, b"uSky"),
+            u_view: uniform(main_id, "uView"),
+            u_light: uniform(main_id, "uLight"),
+            u_shadow: uniform(main_id, "uShadow"),
+            u_sun: uniform(main_id, "uSun"),
+            u_eye: uniform(main_id, "uEye"),
+            u_sky: uniform(main_id, "uSky"),
         };
-        let depth = gl::program(0, 2);
-        let depth_view = gl::uniform(depth, b"uView");
+        let depth = gl_program(0, 2);
+        let depth_view = uniform(depth, "uView");
 
-        let shadow = gl::create_texture();
-        gl::bind_texture(gl::TEXTURE_2D, shadow);
-        gl::tex_storage_2d(gl::TEXTURE_2D, 1, gl::DEPTH_COMPONENT24, SHADOW_SIZE, SHADOW_SIZE);
+        let shadow = gl_create_texture();
+        gl_bind_texture(TEXTURE_2D, shadow);
+        gl_tex_storage_2d(TEXTURE_2D, 1, DEPTH_COMPONENT24, SHADOW_SIZE, SHADOW_SIZE);
         for (k, v) in [
-            (gl::TEXTURE_MIN_FILTER, gl::LINEAR),
-            (gl::TEXTURE_MAG_FILTER, gl::LINEAR),
-            (gl::TEXTURE_WRAP_S, gl::CLAMP_TO_EDGE),
-            (gl::TEXTURE_WRAP_T, gl::CLAMP_TO_EDGE),
-            (gl::TEXTURE_COMPARE_MODE, gl::COMPARE_REF_TO_TEXTURE),
-            (gl::TEXTURE_COMPARE_FUNC, gl::LEQUAL),
+            (TEXTURE_MIN_FILTER, LINEAR),
+            (TEXTURE_MAG_FILTER, LINEAR),
+            (TEXTURE_WRAP_S, CLAMP_TO_EDGE),
+            (TEXTURE_WRAP_T, CLAMP_TO_EDGE),
+            (TEXTURE_COMPARE_MODE, COMPARE_REF_TO_TEXTURE),
+            (TEXTURE_COMPARE_FUNC, LEQUAL),
         ] {
-            gl::tex_parameter_i(gl::TEXTURE_2D, k, v);
+            gl_tex_parameter_i(TEXTURE_2D, k, v);
         }
-        let target = gl::create_framebuffer();
-        gl::bind_framebuffer(gl::FRAMEBUFFER, target);
-        gl::framebuffer_texture_2d(gl::FRAMEBUFFER, gl::DEPTH_ATTACHMENT, gl::TEXTURE_2D, shadow, 0);
+        let target = gl_create_framebuffer();
+        gl_bind_framebuffer(FRAMEBUFFER, target);
+        gl_framebuffer_texture_2d(FRAMEBUFFER, DEPTH_ATTACHMENT, TEXTURE_2D, shadow, 0);
 
-        let corners = gl::create_buffer();
-        let instances = gl::create_buffer();
-        let vao = gl::create_vertex_array();
+        let corners = gl_create_buffer();
+        let instances = gl_create_buffer();
+        let vao = gl_create_vertex_array();
         let shape = build_mesh();
         let sphere_corners = (shape.len() / 6) as i32 - CUBE_CORNERS;
 
-        gl::bind_vertex_array(vao);
-        gl::bind_buffer(gl::ARRAY_BUFFER, corners);
-        gl::buffer_data(gl::ARRAY_BUFFER, &shape, gl::STATIC_DRAW);
+        gl_bind_vertex_array(vao);
+        gl_bind_buffer(ARRAY_BUFFER, corners);
+        buffer_data(ARRAY_BUFFER, &shape, STATIC_DRAW);
         for (slot, offset) in [(0, 0), (1, 12)] {
-            gl::enable_vertex_attrib_array(slot);
-            gl::vertex_attrib_pointer(slot, 3, gl::FLOAT, false, 24, offset);
+            gl_enable_vertex_attrib_array(slot);
+            gl_vertex_attrib_pointer(slot, 3, FLOAT, false, 24, offset);
         }
         for slot in 2..=5 {
-            gl::enable_vertex_attrib_array(slot);
-            gl::vertex_attrib_divisor(slot, 1);
+            gl_enable_vertex_attrib_array(slot);
+            gl_vertex_attrib_divisor(slot, 1);
         }
 
         Graphics {
@@ -232,11 +234,11 @@ impl Graphics {
         }
         let stride = (THING * 4) as i32;
         let start = from * stride;
-        gl::vertex_attrib_pointer(2, 3, gl::FLOAT, false, stride, start);
-        gl::vertex_attrib_pointer(3, 4, gl::FLOAT, false, stride, start + 12);
-        gl::vertex_attrib_pointer(4, 3, gl::FLOAT, false, stride, start + 28);
-        gl::vertex_attrib_pointer(5, 4, gl::FLOAT, false, stride, start + 40);
-        gl::draw_arrays_instanced(gl::TRIANGLES, first, count, n);
+        gl_vertex_attrib_pointer(2, 3, FLOAT, false, stride, start);
+        gl_vertex_attrib_pointer(3, 4, FLOAT, false, stride, start + 12);
+        gl_vertex_attrib_pointer(4, 3, FLOAT, false, stride, start + 28);
+        gl_vertex_attrib_pointer(5, 4, FLOAT, false, stride, start + 40);
+        gl_draw_arrays_instanced(TRIANGLES, first, count, n);
     }
 
     fn put(&mut self, to: usize, from: usize, paint: [f32; 3]) {
@@ -261,7 +263,7 @@ impl Graphics {
 
     fn frame(&mut self, count: usize, width: i32, height: i32) {
         self.input.resize(12 + count * THING, 0.0);
-        gl::read_in(&mut self.input);
+        read_in(&mut self.input);
 
         let eye = v3(self.input[0], self.input[1], self.input[2]);
         let dir = v3(self.input[3], self.input[4], self.input[5]);
@@ -327,74 +329,82 @@ impl Graphics {
         let first_ball = hidden_boxes + boxes;
         let first_glass = first_ball + hidden_balls + balls;
 
-        gl::bind_vertex_array(self.vao);
-        gl::bind_buffer(gl::ARRAY_BUFFER, self.instances);
+        gl_bind_vertex_array(self.vao);
+        gl_bind_buffer(ARRAY_BUFFER, self.instances);
         self.room = self.room.max(total * THING * 4);
-        gl::buffer_alloc(gl::ARRAY_BUFFER, self.room, gl::DYNAMIC_DRAW);
+        gl_buffer_alloc(ARRAY_BUFFER, self.room, DYNAMIC_DRAW);
         if total > 0 {
-            gl::buffer_sub_data(gl::ARRAY_BUFFER, 0, &self.list[..total * THING]);
+            buffer_sub_data(ARRAY_BUFFER, 0, &self.list[..total * THING]);
         }
 
-        gl::active_texture(gl::TEXTURE0);
-        gl::bind_texture(gl::TEXTURE_2D, 0);
-        gl::bind_framebuffer(gl::FRAMEBUFFER, self.target);
-        gl::viewport(0, 0, SHADOW_SIZE, SHADOW_SIZE);
-        gl::enable(gl::DEPTH_TEST);
-        gl::enable(gl::CULL_FACE);
-        gl::enable(gl::POLYGON_OFFSET_FILL);
-        gl::polygon_offset(2.0, 4.0);
-        gl::clear(gl::DEPTH_BUFFER_BIT);
-        gl::use_program(self.depth);
-        gl::uniform_matrix_4fv(self.depth_view, false, &self.light);
+        gl_active_texture(TEXTURE0);
+        gl_bind_texture(TEXTURE_2D, 0);
+        gl_bind_framebuffer(FRAMEBUFFER, self.target);
+        gl_viewport(0, 0, SHADOW_SIZE, SHADOW_SIZE);
+        gl_enable(DEPTH_TEST);
+        gl_enable(CULL_FACE);
+        gl_enable(POLYGON_OFFSET_FILL);
+        gl_polygon_offset(2.0, 4.0);
+        gl_clear(DEPTH_BUFFER_BIT);
+        gl_use_program(self.depth);
+        uniform_matrix_4fv(self.depth_view, false, &self.light);
         self.draw_batch(0, CUBE_CORNERS, 0, first_ball);
         self.draw_batch(CUBE_CORNERS, self.sphere_corners, first_ball, hidden_balls + balls);
 
-        gl::bind_framebuffer(gl::FRAMEBUFFER, 0);
-        gl::viewport(0, 0, width, height);
-        gl::disable(gl::POLYGON_OFFSET_FILL);
-        gl::clear_color(sky[0], sky[1], sky[2], 1.0);
-        gl::clear(gl::COLOR_BUFFER_BIT | gl::DEPTH_BUFFER_BIT);
-        gl::use_program(self.main.id);
-        gl::bind_texture(gl::TEXTURE_2D, self.shadow);
-        gl::uniform_1i(self.main.u_shadow, 0);
-        gl::uniform_matrix_4fv(self.main.u_view, false, &self.view);
-        gl::uniform_matrix_4fv(self.main.u_light, false, &self.light);
-        gl::uniform_3f(self.main.u_eye, eye.x, eye.y, eye.z);
-        gl::uniform_3f(self.main.u_sun, self.sun.x, self.sun.y, self.sun.z);
-        gl::uniform_3f(self.main.u_sky, sky[0], sky[1], sky[2]);
+        gl_bind_framebuffer(FRAMEBUFFER, 0);
+        gl_viewport(0, 0, width, height);
+        gl_disable(POLYGON_OFFSET_FILL);
+        gl_clear_color(sky[0], sky[1], sky[2], 1.0);
+        gl_clear(COLOR_BUFFER_BIT | DEPTH_BUFFER_BIT);
+        gl_use_program(self.main.id);
+        gl_bind_texture(TEXTURE_2D, self.shadow);
+        gl_uniform_1i(self.main.u_shadow, 0);
+        uniform_matrix_4fv(self.main.u_view, false, &self.view);
+        uniform_matrix_4fv(self.main.u_light, false, &self.light);
+        gl_uniform_3f(self.main.u_eye, eye.x, eye.y, eye.z);
+        gl_uniform_3f(self.main.u_sun, self.sun.x, self.sun.y, self.sun.z);
+        gl_uniform_3f(self.main.u_sky, sky[0], sky[1], sky[2]);
         self.draw_batch(0, CUBE_CORNERS, hidden_boxes, boxes);
         self.draw_batch(CUBE_CORNERS, self.sphere_corners, first_ball + hidden_balls, balls);
 
-        gl::enable(gl::BLEND);
-        gl::blend_func(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
-        gl::depth_mask(false);
+        gl_enable(BLEND);
+        gl_blend_func(SRC_ALPHA, ONE_MINUS_SRC_ALPHA);
+        gl_depth_mask(false);
         self.draw_batch(0, CUBE_CORNERS, first_glass, glass);
-        gl::depth_mask(true);
-        gl::disable(gl::BLEND);
+        gl_depth_mask(true);
+        gl_disable(BLEND);
     }
 
     fn place(&self, x: f32, y: f32, z: f32) {
         let row = |i: usize| ((self.view[i] * x + self.view[i + 4] * y) + self.view[i + 8] * z) + self.view[i + 12];
         let w = row(3);
-        gl::write_out(&[(row(0) / w) * 0.5 + 0.5, 0.5 - (row(1) / w) * 0.5]);
+        write_out(&[(row(0) / w) * 0.5 + 0.5, 0.5 - (row(1) / w) * 0.5]);
     }
 }
 
-unsafe fn at<'a>(h: u64) -> &'a mut Graphics {
-    unsafe { &mut *(h as *mut Graphics) }
+thread_local! {
+    static SCREENS: RefCell<Vec<Graphics>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Runs `f` on the graphics behind a handle, which is its place in the list.
+fn with<R>(handle: u64, f: impl FnOnce(&mut Graphics) -> R) -> R {
+    SCREENS.with_borrow_mut(|screens| f(&mut screens[handle as usize]))
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn gfx_new() -> u64 {
-    Box::into_raw(Box::new(Graphics::new())) as u64
+extern "C" fn gfx_new() -> u64 {
+    SCREENS.with_borrow_mut(|screens| {
+        screens.push(Graphics::new());
+        screens.len() as u64 - 1
+    })
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn gfx_frame(h: u64, count: i32, width: i32, height: i32) {
-    unsafe { at(h).frame(count.max(0) as usize, width, height) }
+extern "C" fn gfx_frame(h: u64, count: i32, width: i32, height: i32) {
+    with(h, |g| g.frame(count as usize, width, height));
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn gfx_place(h: u64, x: f32, y: f32, z: f32) {
-    unsafe { at(h).place(x, y, z) }
+extern "C" fn gfx_place(h: u64, x: f32, y: f32, z: f32) {
+    with(h, |g| g.place(x, y, z));
 }

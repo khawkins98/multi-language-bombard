@@ -8,6 +8,11 @@ priv const PUSH_OUT: f32 = 3.0
 priv const BOUNCE_SPEED: f32 = 1.0
 priv const SAME_PLACE: f32 = 0.0025
 priv const ROLLING: f32 = 0.05
+// The share of its speed a part loses in a second, roughly.
+priv const DRAG: f32 = 0.05
+priv const SPIN_DRAG: f32 = 0.6
+// Metres a second. Slower parts count as still.
+priv const STILL_SPEED: f32 = 0.05
 priv const LIMP_FORCE: f32 = 8.0
 
 priv fn softness(hertz: f32, damping: f32) -> Softness {
@@ -39,8 +44,6 @@ priv fn push_pair(r: Row, along: Vec3, impulse: f32, c: ContactRow, mut a: Motio
 }
 
 pub fn World.touch(mut w: World, a: u64, b: u64, old: Option<Touch>, m: Manifold) {
-    let k_parts = softness(30.0, 10.0)
-    let k_ground = softness(30.0, 10.0)
     let p = w.bodies[a]
     let q = w.bodies[b]
     let ma = w.mass[a]
@@ -55,7 +58,6 @@ pub fn World.touch(mut w: World, a: u64, b: u64, old: Option<Touch>, m: Manifold
         per_b: mb.per_mass,
         friction: (p.friction * q.friction).sqrt(),
         bounce: most(p.bounce, q.bounce),
-        soft: if a == 0 { k_ground } else { k_parts },
         axis: m.axis,
     }
     let share = 1.0 / m.count.to_f32()
@@ -100,9 +102,9 @@ pub fn World.touch(mut w: World, a: u64, b: u64, old: Option<Touch>, m: Manifold
 }
 
 priv fn World.prepare_joints(mut w: World) {
-    let k_strong = softness(50.0, 5.0)
-    let k_weak = softness(20.0, 5.0)
-    let k_limp = softness(1.0, 1.0)
+    let strong = softness(50.0, 5.0)
+    let weak = softness(20.0, 5.0)
+    let limp = softness(1.0, 1.0)
     w.rows.clear()
     for i in 0u64..w.joints.len() {
         let j = w.joints[i]
@@ -118,7 +120,7 @@ priv fn World.prepare_joints(mut w: World) {
         let per_mass = ma.per_mass + mb.per_mass
         let tilt = v3(off.x * side, off.y * side, off.z * side)
         let per_turn = Sym3.plus(ma.per_inertia, mb.per_inertia)
-        let hold = if j.force < 10000.0 { k_weak } else { k_strong }
+        let hold = if j.force < 10000.0 { weak } else { strong }
         let r = JointRow {
             a: j.a,
             b: j.b,
@@ -133,7 +135,7 @@ priv fn World.prepare_joints(mut w: World) {
             )),
             twist_mass: inverse_sym(per_turn),
             hold,
-            spring: if j.limp { k_limp } else if j.turn > 0.0 { softness(j.turn, 1.0) } else { hold },
+            spring: if j.limp { limp } else if j.turn > 0.0 { softness(j.turn, 1.0) } else { hold },
             springy: j.limp || j.turn > 0.0,
             limp: j.limp,
             push: j.push,
@@ -157,8 +159,8 @@ pub fn World.solve(mut w: World) {
         for idx in 0u64..w.awake_list.len() {
             let k = w.awake_list[idx]
             let m = w.motion[k]
-            m.v = m.v.times(1.0 / (1.0 + 0.05 * SUB))
-            m.w = m.w.times(1.0 / (1.0 + 0.6 * SUB))
+            m.v = m.v.times(1.0 / (1.0 + DRAG * SUB))
+            m.w = m.w.times(1.0 / (1.0 + SPIN_DRAG * SUB))
             m.v.y -= GRAVITY * SUB
             let spin = m.w.dot(m.w)
             if spin > MOST_SPIN * MOST_SPIN { m.w = m.w.times(MOST_SPIN / spin.sqrt()) }
@@ -215,7 +217,7 @@ priv fn World.warm_start(mut w: World) {
 }
 
 priv fn World.solve_joints(mut w: World, biased: bool) {
-    let k_rigid = Softness {}
+    let rigid = Softness {}
     for idx in 0u64..w.rows.len() {
         let r = w.rows[idx]
         let ma = w.mass[r.a]
@@ -225,7 +227,7 @@ priv fn World.solve_joints(mut w: World, biased: bool) {
         let a = w.motion[r.a]
         let b = w.motion[r.b]
         let turned_by = sb.turn.minus(sa.turn)
-        let s_tw = if r.springy || biased { r.spring } else { k_rigid }
+        let s_tw = if r.springy || biased { r.spring } else { rigid }
         let off = r.tilt.plus(turned_by)
         let p_tw = r.twist_mass.mul_vec(b.w.minus(a.w).plus(off.times(s_tw.bias))).times(-s_tw.mass).minus(r.twist.times(s_tw.impulse))
         r.twist = r.twist.plus(p_tw)
@@ -240,7 +242,7 @@ priv fn World.solve_joints(mut w: World, biased: bool) {
             a.w = a.w.plus(ma.per_inertia.mul_vec(r.axis.times(p_lim)))
             b.w = b.w.minus(mb.per_inertia.mul_vec(r.axis.times(p_lim)))
         }
-        let s = if biased { r.hold } else { k_rigid }
+        let s = if biased { r.hold } else { rigid }
         let gap = r.gap.plus(sb.move_by.plus(sb.turn.cross(r.from_b))).minus(sa.move_by.plus(sa.turn.cross(r.from_a)))
         let rate = b.v.plus(b.w.cross(r.from_b)).minus(a.v.plus(a.w.cross(r.from_a)))
         let p = r.push_mass.mul_vec(rate.plus(gap.times(s.bias))).times(-s.mass).minus(r.push.times(s.impulse))
@@ -256,6 +258,7 @@ priv fn World.solve_joints(mut w: World, biased: bool) {
 }
 
 priv fn World.solve_contacts(mut w: World, biased: bool) {
+    let contact = softness(30.0, 10.0)
     for idx in 0u64..w.contacts.len() {
         let c = w.contacts[idx]
         let sa = w.shift[c.a]
@@ -272,9 +275,9 @@ priv fn World.solve_contacts(mut w: World, biased: bool) {
             if gap > 0.0 {
                 bias = gap * PER_SUB
             } else if biased {
-                bias = most(c.soft.mass * gap * c.soft.bias, -PUSH_OUT)
-                mass = c.soft.mass
-                give = c.soft.impulse
+                bias = most(contact.mass * gap * contact.bias, -PUSH_OUT)
+                mass = contact.mass
+                give = contact.impulse
             }
             let before = p.row.impulse
             let wanted = before - p.row.mass * (mass * row_speed(p.row, c.normal, a, b) + bias) - give * before
@@ -379,7 +382,7 @@ pub fn World.finish(mut w: World) {
         let vw = abs_v(b.axes.to_local(w.motion[i].w))
         let varc = v3(vw.y * b.half.z + vw.z * b.half.y, vw.z * b.half.x + vw.x * b.half.z, vw.x * b.half.y + vw.y * b.half.x)
         let sp = vlen(w.motion[i].v) + vlen(varc)
-        b.still = if most(sp, 0.5 * moved * (1.0 / STEP)) > 0.05 { 0.0 } else { b.still + STEP }
+        b.still = if most(sp, 0.5 * moved * (1.0 / STEP)) > STILL_SPEED { 0.0 } else { b.still + STEP }
         w.bodies[i] = b
         w.refresh(i)
     }

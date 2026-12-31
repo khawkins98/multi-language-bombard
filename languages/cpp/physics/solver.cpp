@@ -11,6 +11,9 @@ constexpr float kPushOut = 3;         // Metres a second at which overlapping pa
 constexpr float kBounceSpeed = 1;     // Slower meetings do not bounce, and are not worth reporting.
 constexpr float kSamePlace = 0.0025f;  // The square of 5 cm.
 constexpr float kRolling = 0.05f;
+constexpr float kDrag = 0.05f;        // The share of its speed a part loses in a second, roughly.
+constexpr float kSpinDrag = 0.6f;
+constexpr float kStillSpeed = 0.05f;  // Metres a second. Slower parts count as still.
 constexpr float kLimpForce = 8;       // How much harder a limp limb holds on.
 
 Softness softness(float hertz, float damping) {
@@ -43,11 +46,10 @@ const Touch* World::find_touch(std::size_t a, std::size_t b) const {
 }
 
 void World::touch(std::size_t a, std::size_t b, const Touch* old, const Manifold& m) {
-    static const Softness kParts = softness(30, 10), kGround = softness(30, 10);
     const Body &p = bodies[a], &q = bodies[b];
     const Mass &ma = mass_[a], &mb = mass_[b];
     ContactRow c{.a = a, .b = b, .first = points_.size(), .count = m.count, .normal = m.normal, .side = {}, .per_a = ma.per_mass, .per_b = mb.per_mass,
-                 .friction = std::sqrt(p.friction * q.friction), .bounce = most(p.bounce, q.bounce), .soft = a == 0 ? kGround : kParts};
+                 .friction = std::sqrt(p.friction * q.friction), .bounce = most(p.bounce, q.bounce)};
     const float share = 1 / static_cast<float>(m.count);
     Vec3 middle_a, middle_b;
     for (int i = 0; i < m.count; i++) {
@@ -114,8 +116,8 @@ void World::solve() {
     for (int i = 0; i < kSubsteps; i++) {
         for (const std::size_t k : awake_) {
             Motion& m = motion[k];
-            m.v = m.v * (1.0f / (1.0f + 0.05f * kSub));
-            m.w = m.w * (1.0f / (1.0f + 0.6f * kSub));
+            m.v = m.v * (1.0f / (1.0f + kDrag * kSub));
+            m.w = m.w * (1.0f / (1.0f + kSpinDrag * kSub));
             m.v.y -= kGravity * kSub;
             const float spin = dot(m.w, m.w);
             if (spin > kMostSpin * kMostSpin) m.w = m.w * (kMostSpin / std::sqrt(spin));
@@ -191,6 +193,7 @@ void World::solve_joints(bool biased) {
 }
 
 void World::solve_contacts(bool biased) {
+    static const Softness kContact = softness(30, 10);
     for (ContactRow& c : contacts_) {
         Motion &a = motion[c.a], &b = motion[c.b];
         const Shift &sa = shift_[c.a], &sb = shift_[c.b];
@@ -200,7 +203,7 @@ void World::solve_contacts(bool biased) {
             const float gap = p.gap + dot(c.normal, sb.move - sa.move) + dot(sb.turn, p.row.arm_b) - dot(sa.turn, p.row.arm_a);
             float bias = 0, mass = 1, give = 0;
             if (gap > 0) bias = gap * kPerSub;
-            else if (biased) bias = most(c.soft.mass * gap * c.soft.bias, -kPushOut), mass = c.soft.mass, give = c.soft.impulse;
+            else if (biased) bias = most(kContact.mass * gap * kContact.bias, -kPushOut), mass = kContact.mass, give = kContact.impulse;
             const float before = p.row.impulse;
             const float wanted = before - p.row.mass * (mass * speed(p.row, c.normal, a, b) + bias) - give * before;
             p.row.impulse = most(wanted, 0);
@@ -282,7 +285,7 @@ void World::finish() {
         const Vec3 vw = absolute(to_local(b.axes, motion[i].w));
         const Vec3 varc{vw.y * b.half.z + vw.z * b.half.y, vw.z * b.half.x + vw.x * b.half.z, vw.x * b.half.y + vw.y * b.half.x};
         const float speed = length(motion[i].v) + length(varc);
-        b.still = most(speed, 0.5f * moved * (1.0f / kStep)) > 0.05f ? 0 : b.still + kStep;
+        b.still = most(speed, 0.5f * moved * (1.0f / kStep)) > kStillSpeed ? 0 : b.still + kStep;
         refresh(i);
     }
     grid_fresh_ = false;

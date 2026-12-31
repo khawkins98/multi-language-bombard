@@ -110,7 +110,6 @@ pub struct ContactRow {
     per_b: f32 = 0.0,
     friction: f32 = 0.0,
     bounce: f32 = 0.0,
-    soft: Softness = Softness {},
     slide: [Row; 2] = [Row {}; 2],
     twist_a: Vec3 = Vec3 {},
     twist_b: Vec3 = Vec3 {},

@@ -4,22 +4,22 @@ use crate::matrix::{Axes, Sym3, abs_v, axes_of, least, length, most, mul_quat, r
 use crate::shapes::{collide, collide_ground, meet};
 use math::{Quat, Vec3, sin, v3};
 
-pub const K_STEP: f32 = 1.0 / 60.0;
-pub const K_SUBSTEPS: usize = 4;
-pub const K_SUB: f32 = K_STEP / K_SUBSTEPS as f32;
-pub const K_PER_SUB: f32 = 1.0 / K_SUB;
-pub const K_MARGIN: f32 = 0.008;
+pub const STEP: f32 = 1.0 / 60.0;
+pub const SUBSTEPS: usize = 4;
+pub const SUB: f32 = STEP / SUBSTEPS as f32;
+pub const PER_SUB: f32 = 1.0 / SUB;
+pub const MARGIN: f32 = 0.008;
 
-const K_MAX_SLOTS: usize = 12000;
-const K_MAX_JOINTS: usize = 24000;
-const K_BLAST_SPEED: f32 = 18.0;
-const K_FLOOR: f32 = -20.0;
-const K_STILL_TIME: f32 = 0.5;
+const MAX_SLOTS: usize = 12000;
+const MAX_JOINTS: usize = 24000;
+const BLAST_SPEED: f32 = 18.0;
+const FLOOR: f32 = -20.0;
+const STILL_TIME: f32 = 0.5;
 
-const K_CELLS_PER_METRE: f32 = 0.8;
-const K_ACROSS: i32 = 32;
-const K_UP: i32 = 16;
-const K_CELLS: usize = (K_ACROSS * K_UP * K_ACROSS) as usize;
+const CELLS_PER_METRE: f32 = 0.8;
+const ACROSS: i32 = 32;
+const UP: i32 = 16;
+const CELLS: usize = (ACROSS * UP * ACROSS) as usize;
 
 #[derive(Clone, Copy, Default)]
 pub struct Body {
@@ -164,7 +164,6 @@ pub struct ContactRow {
     pub per_b: f32,
     pub friction: f32,
     pub bounce: f32,
-    pub soft: Softness,
     pub slide: [Row; 2],
     pub twist_a: Vec3,
     pub twist_b: Vec3,
@@ -199,14 +198,14 @@ pub struct JointRow {
 }
 
 fn cell(v: f32) -> i32 {
-    (v * K_CELLS_PER_METRE).floor() as i32
+    (v * CELLS_PER_METRE).floor() as i32
 }
 
 fn each_cell(low: Vec3, high: Vec3, mut visit: impl FnMut(usize)) {
     for y in cell(low.y)..=cell(high.y) {
         for z in cell(low.z)..=cell(high.z) {
             for x in cell(low.x)..=cell(high.x) {
-                let c = (x & (K_ACROSS - 1)) + (z & (K_ACROSS - 1)) * K_ACROSS + (y & (K_UP - 1)) * (K_ACROSS * K_ACROSS);
+                let c = (x & (ACROSS - 1)) + (z & (ACROSS - 1)) * ACROSS + (y & (UP - 1)) * (ACROSS * ACROSS);
                 visit(c as usize);
             }
         }
@@ -278,19 +277,19 @@ impl World {
         } else {
             abs_v(b.axes.cols[0]) * b.half.x + abs_v(b.axes.cols[1]) * b.half.y + abs_v(b.axes.cols[2]) * b.half.z
         };
-        let margin = v3(K_MARGIN, K_MARGIN, K_MARGIN);
+        let margin = v3(MARGIN, MARGIN, MARGIN);
         b.low = b.at - around - margin;
         b.high = b.at + around + margin;
         if !b.ball {
             return;
         }
-        let path = self.motion[i].v * K_STEP;
+        let path = self.motion[i].v * STEP;
         b.low = b.low + v3(least(path.x, 0.0), least(path.y, 0.0), least(path.z, 0.0));
         b.high = b.high + v3(most(path.x, 0.0), most(path.y, 0.0), most(path.z, 0.0));
     }
 
     pub fn add(&mut self, mut b: Body, density: f32, velocity: Vec3) -> i32 {
-        if self.bodies.len() > K_MAX_SLOTS {
+        if self.bodies.len() > MAX_SLOTS {
             return -1;
         }
         let h = b.half;
@@ -336,7 +335,7 @@ impl World {
 
     #[allow(clippy::too_many_arguments)]
     pub fn join(&mut self, a: usize, b: usize, at: Vec3, force: f32, torque: f32, turn: f32, bend: f32, figure: i32) {
-        if self.joints.len() >= K_MAX_JOINTS || !self.is_live(a) || !self.is_live(b) {
+        if self.joints.len() >= MAX_JOINTS || !self.is_live(a) || !self.is_live(b) {
             panic!();
         }
         let (p, q) = (self.bodies[a], self.bodies[b]);
@@ -374,7 +373,7 @@ impl World {
             let away = if length(to) > 0.0 { -to.unit() } else { v3(0.0, 1.0, 0.0) };
             let shown = abs_v(away);
             let area = 4.0 * (shown.x * b.half.y * b.half.z + shown.y * b.half.x * b.half.z + shown.z * b.half.x * b.half.y);
-            let speed = least(least(fade, 1.0) * impulse * area * b.per_mass, K_BLAST_SPEED);
+            let speed = least(least(fade, 1.0) * impulse * area * b.per_mass, BLAST_SPEED);
             self.wake(i);
             self.motion[i].v = self.motion[i].v + b.axes.mul_vec(away) * speed;
         }
@@ -403,7 +402,7 @@ impl World {
         self.sleep();
         for idx in 0..self.awake_list.len() {
             let i = self.awake_list[idx];
-            if self.bodies[i].at.y < K_FLOOR {
+            if self.bodies[i].at.y < FLOOR {
                 self.remove(i);
             }
         }
@@ -415,7 +414,7 @@ impl World {
         }
         self.grid_fresh = true;
         self.cells.fill(0);
-        self.cells.resize(K_CELLS + 1, 0);
+        self.cells.resize(CELLS + 1, 0);
         for i in 1..self.bodies.len() {
             if self.bodies[i].live {
                 each_cell(self.bodies[i].low, self.bodies[i].high, |c| self.cells[c] += 1);
@@ -508,7 +507,7 @@ impl World {
         for y in yc0..=yc1 {
             for z in zc0..=zc1 {
                 for x in xc0..=xc1 {
-                    let c = ((x & (K_ACROSS - 1)) + (z & (K_ACROSS - 1)) * K_ACROSS + (y & (K_UP - 1)) * (K_ACROSS * K_ACROSS)) as usize;
+                    let c = ((x & (ACROSS - 1)) + (z & (ACROSS - 1)) * ACROSS + (y & (UP - 1)) * (ACROSS * ACROSS)) as usize;
                     let (start, end) = (self.cells[c] as usize, self.cells[c + 1] as usize);
                     for k in start..end {
                         let j = self.cell_parts[k] as usize;
@@ -522,7 +521,7 @@ impl World {
                         let (a, b) = (i.min(j), i.max(j));
                         let old = self.find_touch(a, b);
                         let hint = old.map_or(-1, |t| t.axis);
-                        let approach = (self.motion[b].v - self.motion[a].v) * K_STEP;
+                        let approach = (self.motion[b].v - self.motion[a].v) * STEP;
                         if !collide(&self.bodies[a], &self.bodies[b], approach, hint, &mut found) {
                             continue;
                         }
@@ -610,7 +609,7 @@ impl World {
     }
 
     fn sleep(&mut self) {
-        if !self.awake_list.iter().any(|&i| self.bodies[i].still >= K_STILL_TIME) {
+        if !self.awake_list.iter().any(|&i| self.bodies[i].still >= STILL_TIME) {
             return;
         }
         self.parent.resize(self.bodies.len(), 0);
@@ -631,7 +630,7 @@ impl World {
         }
         for &i in &self.awake_list {
             let r = Self::root(&mut self.parent, i);
-            if self.bodies[r].still < K_STILL_TIME {
+            if self.bodies[r].still < STILL_TIME {
                 continue;
             }
             self.bodies[i].awake = false;
