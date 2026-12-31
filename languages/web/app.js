@@ -1,5 +1,5 @@
 // The page: input, timing, and swapping the parts of the game.
-import { MEASURES, compare } from "./bench.js";
+import { MEASURES, compare, compareGraphics, compareMixes, comparePhysics } from "./bench.js";
 import { createGraphics, openWebGl } from "./graphics.js";
 import { LEVELS, NAMES, PARTS, PHASE, SHOTS, loadGame, loadGraphics, loadPhysics } from "./load.js";
 import { createSpeaker, prepare } from "./sound.js";
@@ -374,31 +374,71 @@ const row = (name, note, cells) => element("tr", {}, element("th", { scope: "row
 
 async function openCompare() {
     $("compare").showModal();
-    const loaded = await Promise.all(PARTS.game.map((choice) => fetchPart("game", choice)));
-    if ($("results").children.length === 0) $("results").append(row("Download", "the game, compressed", loaded.map((f) => kb(f.zipped ?? f.size))));
+    const langs = PARTS.game;
+    const [games, phys, gfx, box3d] = await Promise.all([
+        Promise.all(langs.map((c) => fetchPart("game", c))),
+        Promise.all(langs.map((c) => fetchPart("physics", c))),
+        Promise.all(langs.map((c) => fetchPart("graphics", c))),
+        fetchPart("physics", "box3d"),
+    ]);
+    if ($("results").children.length === 0) {
+        $("results").append(
+            row("Game download", "compressed WebAssembly", games.map((f) => kb(f.zipped ?? f.size))),
+            row("Physics download", `compressed (Box3D: ${kb(box3d.zipped ?? box3d.size)})`, phys.map((f) => kb(f.zipped ?? f.size))),
+            row("Graphics download", "compressed (JS is built in)", gfx.map((f) => kb(f.zipped ?? f.size))),
+        );
+    }
 }
 
 async function runCompare() {
     const run = $("run");
     run.disabled = true;
     $("how").textContent = "Timing. Leave this page open and in view.";
-    const modules = {};
-    for (const name of PARTS.game) modules[name] = (await fetchPart("game", name)).module;
-    const results = await compare(modules, (await fetchPart("physics", "box3d")).module, 6, (done, total) => {
-        run.textContent = `${Math.round((done / total) * 100)}% done`;
-        return new Promise((r) => setTimeout(r, 30));
-    });
-    while ($("results").children.length > 1) $("results").lastChild.remove();
+    const langs = PARTS.game, modules = {}, physModules = {}, gfxModules = {};
+    for (const l of langs) {
+        modules[l] = (await fetchPart("game", l)).module;
+        physModules[l] = (await fetchPart("physics", l)).module;
+        gfxModules[l] = (await fetchPart("graphics", l)).module;
+    }
+    const box3d = (await fetchPart("physics", "box3d")).module;
+    const totalWork = (3 + 1) * langs.length + (2 + 1) * PARTS.physics.length + (2 + 1) * PARTS.graphics.length + (2 + 1) * langs.length;
+    let passed = 0;
+    const tick = () => {
+        passed++;
+        run.textContent = `${Math.round((passed / totalWork) * 100)}% done`;
+        return new Promise((r) => setTimeout(r, 20));
+    };
+
+    const results = await compare(modules, box3d, 3, tick);
+    const phys = await comparePhysics({ box3d, ...physModules }, modules.cpp, 2, tick);
+    const gfx = await compareGraphics({
+        js: async () => createGraphics(webgl),
+        ...Object.fromEntries(langs.map((l) => [l, () => loadGraphics(gfxModules[l], webgl)])),
+    }, modules.cpp, box3d, 2, tick);
+    const mixes = await compareMixes(Object.fromEntries(langs.map((l) => [l, {
+        game: modules[l],
+        physics: physModules[l],
+        graphics: () => loadGraphics(gfxModules[l], webgl),
+    }])), 2, tick);
+
+    while ($("results").children.length > 3) $("results").lastChild.remove();
     for (const { key, name, unit, note } of MEASURES) {
         if (results.blood[key] === undefined) continue; // This browser's clock is too coarse for it.
-        $("results").append(row(name, note, PARTS.game.map((l) => `${results[l][key].toPrecision(2)} ${unit}`)));
+        $("results").append(row(name, note, langs.map((l) => `${results[l][key].toPrecision(2)} ${unit}`)));
     }
-    const worst = Math.max(...PARTS.game.flatMap((l) => [results[l].spread.whole, results[l].spread.rules, results[l].spread.draw]));
-    $("results").append(row("Memory", "at the end of the siege", PARTS.game.map((l) => `${(results[l].memory / 1048576).toFixed(1)} MB`)));
+    $("results").append(
+        row("Our physics", `per step of Small manor (Box3D: ${phys.box3d.physics.toPrecision(2)} ms)`, langs.map((l) => `${phys[l].physics.toPrecision(2)} ms`)),
+        row("Graphics", `per Siege frame (JS: ${gfx.js.frame.toPrecision(2)} ms)`, langs.map((l) => `${gfx[l].frame.toPrecision(2)} ms`)),
+        row("Whole stack", "game + physics + graphics per step of Small manor", langs.map((l) => `${mixes[l].whole.toPrecision(2)} ms`)),
+        row("Total memory", "all three parts for one language", langs.map((l) => `${(mixes[l].memory / 1048576).toFixed(1)} MB`)),
+    );
+    const worst = Math.max(
+        ...langs.flatMap((l) => [results[l].spread.whole, results[l].spread.rules, results[l].spread.draw, phys[l].spread.physics, gfx[l].spread.frame, mixes[l].spread.whole]),
+    );
     $("how").textContent = `Lower is better. At 60 frames a second, a frame has 16.7 ms. The same test repeated here differs by up to ${Math.ceil(worst * 100)}%, so ignore gaps smaller than that.`;
     run.textContent = "Time them again";
     run.disabled = false;
-    window.results = results;
+    window.results = { game: results, physics: phys, graphics: gfx, mixes };
 }
 $("open").addEventListener("click", () => openCompare().catch(fail));
 $("run").addEventListener("click", () => runCompare().catch((e) => {

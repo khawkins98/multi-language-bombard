@@ -5,15 +5,36 @@
 // are left out.
 import { readFile } from "node:fs/promises";
 
-const FILES = {
-    blood: { game: ["math", "game/levels", "game/rules", "game/sound", "game/draw"], glue: ["game/phys", "game/page", "game/main"], path: (f) => `blood/${f}.blood` },
-    cpp: {
-        game: ["math.hpp", "game/game.hpp", "game/levels.cpp", "game/rules.cpp", "game/sound.cpp", "game/draw.hpp", "game/draw.cpp"],
-        glue: ["game/phys.hpp", "game/page.hpp", "game/exports.cpp"],
-        path: (f) => `cpp/${f}`,
+const PARTS = {
+    blood: {
+        prefix: (f) => `blood/${f}.blood`,
+        math: ["math"],
+        game: ["game/levels", "game/rules", "game/sound", "game/draw"],
+        game_glue: ["game/phys", "game/page", "game/main"],
+        physics: ["physics/matrix", "physics/shapes", "physics/world", "physics/solver"],
+        physics_glue: ["physics/main"],
+        graphics: ["graphics/main", "graphics/gl"],
     },
-    rust: { game: ["math/src/lib", "game/src/levels", "game/src/rules", "game/src/sound", "game/src/draw"], glue: ["game/src/phys", "game/src/page", "game/src/lib"], path: (f) => `rust/${f}.rs` },
+    cpp: {
+        prefix: (f) => `cpp/${f}`,
+        math: ["math.hpp"],
+        game: ["game/game.hpp", "game/levels.cpp", "game/rules.cpp", "game/sound.cpp", "game/draw.hpp", "game/draw.cpp"],
+        game_glue: ["game/phys.hpp", "game/page.hpp", "game/exports.cpp"],
+        physics: ["physics/matrix.hpp", "physics/world.hpp", "physics/shapes.cpp", "physics/world.cpp", "physics/solver.cpp"],
+        physics_glue: ["physics/exports.cpp"],
+        graphics: ["graphics/graphics.cpp"],
+    },
+    rust: {
+        prefix: (f) => `rust/${f}.rs`,
+        math: ["math/src/lib"],
+        game: ["game/src/levels", "game/src/rules", "game/src/sound", "game/src/draw"],
+        game_glue: ["game/src/phys", "game/src/page", "game/src/lib"],
+        physics: ["physics/src/matrix", "physics/src/shapes", "physics/src/world", "physics/src/solver"],
+        physics_glue: ["physics/src/lib"],
+        graphics: ["graphics/src/lib", "graphics/src/gl"],
+    },
 };
+
 const count = async (files) => {
     let lines = 0, words = 0;
     for (const file of files) {
@@ -24,8 +45,28 @@ const count = async (files) => {
     }
     return { lines, words };
 };
-console.log("            game lines  game words  glue lines  glue words");
-for (const [language, { game, glue, path }] of Object.entries(FILES)) {
-    const g = await count(game.map(path)), h = await count(glue.map(path));
-    console.log(language.padEnd(12) + [g.lines, g.words, h.lines, h.words].map((n) => String(n).padStart(10)).join("  "));
+
+const rows = [
+    ["math", "Math (shared)"],
+    ["game", "Game"],
+    ["game_glue", "Game glue"],
+    ["physics", "Physics"],
+    ["physics_glue", "Physics glue"],
+    ["graphics", "Graphics (with GL)"],
+];
+
+const langs = Object.keys(PARTS);
+const totals = Object.fromEntries(langs.map((l) => [l, { lines: 0, words: 0 }]));
+console.log("                    " + langs.map((l) => l.padStart(18)).join(""));
+console.log("                    " + langs.map(() => "lines / words".padStart(18)).join(""));
+for (const [key, label] of rows) {
+    const cells = [];
+    for (const l of langs) {
+        const c = await count(PARTS[l][key].map(PARTS[l].prefix));
+        totals[l].lines += c.lines;
+        totals[l].words += c.words;
+        cells.push(`${c.lines} / ${c.words}`.padStart(18));
+    }
+    console.log(label.padEnd(20) + cells.join(""));
 }
+console.log("Total".padEnd(20) + langs.map((l) => `${totals[l].lines} / ${totals[l].words}`.padStart(18)).join(""));

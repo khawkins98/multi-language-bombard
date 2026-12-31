@@ -40,3 +40,34 @@ To use your own sounds, put the files in `web/` and name them at the top of
 
 The `Publish the language comparison` workflow puts the page on GitHub Pages. It runs only
 when someone starts it, and it has not been used yet.
+
+## What we measured
+
+Numbers below are from `node tools/measure.mjs` and `node tools/bench.mjs 3` on Node v24.18.0
+(Apple M5, thread CPU time; brackets show odd/even round spread plus one clock step).
+
+### Code size (lines / words, excluding blanks and comments)
+
+| Part | Blood | C++ | Rust |
+| --- | ---: | ---: | ---: |
+| Math (shared) | 38 / 343 | 40 / 338 | 95 / 390 |
+| Game | 743 / 4,925 | 761 / 4,744 | 910 / 4,661 |
+| Game glue | 116 / 714 | 121 / 677 | 283 / 1,214 |
+| Physics | 1,445 / 8,461 | 1,028 / 7,156 | 1,575 / 7,989 |
+| Physics glue | 206 / 1,141 | 122 / 909 | 246 / 1,038 |
+| Graphics (with GL) | 411 / 2,455 | 373 / 2,179 | 530 / 2,579 |
+| Total | 2,959 / 18,039 | 2,445 / 16,003 | 3,639 / 17,871 |
+
+### Speed and downloads
+
+- **Game on Box3D (Siege):** whole step takes `0.902 ms (7%)` in Blood, `0.830 ms (17%)` in C++ and
+  `0.992 ms (8%)` in Rust, nearly all of it shared physics (`0.774 to 0.925 ms`). Drawing list: Blood
+  `14.3 µs (4%)`, Rust `20.6 µs (1%)`, C++ `21.4 µs (16%)`. Compressed download: `24 KB`, `16 KB`, `18 KB`.
+- **Physics alone (Small manor, 200 steps):** our scalar engines are `1.20 ms (5%)` in Rust (`34 KB` gz),
+  `1.27 ms (5%)` in C++ (`30 KB` gz) and `1.58 ms (0%)` in Blood (`40 KB` gz), compared with
+  Box3D's SIMD engine at `1.40 ms (4%)` (`216 KB` gz).
+- **Graphics alone (Siege mid-collapse, stub GL):** `33.3 µs (12%)` in Rust (`12 KB` gz),
+  `41.8 µs (8%)` in C++ (`11 KB` gz) and `77.1 µs (17%)` in Blood (`19 KB` gz), against JavaScript
+  at `318 µs (26%)`.
+- **Full stack (Small manor, 50 steps):** Rust `2.11 ms/step (15%)` (`6.9 MB`, `64 KB` gz), C++
+  `2.31 ms/step (10%)` (`24.0 MB`, `56 KB` gz) and Blood `2.96 ms/step (1%)` (`6.7 MB`, `83 KB` gz).

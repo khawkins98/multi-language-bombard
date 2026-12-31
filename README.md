@@ -8,9 +8,10 @@ phone browsers.
 Bombard is also an excuse to learn how a small game works without an engine such
 as Godot or Three.js, so it draws its own graphics.
 
-**Status:** the full game is still being planned. A small version of it is playable now,
-written three times to compare Blood, C++ and Rust: four levels, four things to fire and
-sound. The name is a working title.
+**Status:** the full game is still being planned. A playable comparison is ready now,
+written three times in Blood, C++ and Rust with swappable game, physics and graphics modules:
+seven levels, five things to fire, crash test dummies, a stress view and sound. The name is a
+working title.
 
 ## Where to go
 
