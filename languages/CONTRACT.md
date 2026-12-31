@@ -151,22 +151,77 @@ Rules that hold for every engine:
 - A part that falls below −20 m is removed. Parts that have been still for half a second
   sleep, and cost nothing.
 
+### Our own engines
+
+Blood, C++ and Rust use one method, so that they agree. It is the method Box3D uses, written
+for one number at a time: every joint and contact is a stiff, heavily damped spring, solved
+one after another, starting from the last step's answers.
+
+One step:
+
+1. **List** the parts that are awake, by number. If there are none, stop.
+2. **Find contacts.** Sort parts into 1.25 m cells of a grid that repeats every 32 × 16 × 32
+   cells. Each awake part meets the ground first, then the parts in its cells: by height,
+   then z, then x, then number. A pair is looked at once, from whichever is earlier in the
+   list. Touching a sleeping part wakes everything that went to sleep with it.
+3. **Prepare** joints in the order they were made.
+4. **Four times:** apply drag and gravity; apply the last answers; solve joints, then
+   contacts; move; solve joints, then contacts, without the springs.
+5. **Bounce** whatever met at 1 m/s or more.
+6. **Report** loads and meetings, turn and move the parts, and note which are still.
+7. **Break** overloaded joints, put still groups to sleep, and remove what fell off.
+
+Two boxes touch across a face where they can, at up to four points, or along two edges.
+Friction acts once for each contact, in the middle. A ball meets a box along the path of its
+coming step, which is what stops it passing through a pane.
+
+| Constant | Value |
+| --- | --- |
+| Gravity | 10 m/s² |
+| Parts count as touching within | 0.008 m |
+| Contact springs | 30 Hz, damping ratio 10 |
+| Limp joints | 1 Hz, damping ratio 1, with a hard stop at `bend` |
+| Overlapping parts move apart at up to | 3 m/s |
+| Drag on speed and on spin | 0.05 and 0.6 a second |
+| Fastest spin | 47 radians a second |
+| Rolling resistance of a ball | 0.05 of its radius |
+| A contact point is the same one as last step within | 0.05 m |
+| A part is still below | 0.05 m/s, for its fastest corner |
+
+The order of floating-point sums matters as well, so change the C++ first and compare the
+other two with it line by line.
+
 ## Graphics
 
-In the page, every graphics module offers `frame(things, count, eye, direction, { width, height, sky, paint })` and `place(x, y, z) -> [across, down]`. The WebAssembly graphics modules offer:
+The page calls every graphics module in the same way:
 
 | Function | Job |
 | --- | --- |
-| `gfx_new() -> h` | Sets up shaders, shadow map and mesh on the graphics card |
-| `gfx_frame(h, count, width, height)` | Reads `12 + count * 14` floats via `gfx_in(ptr, floats)` (`eye`, `direction`, `sky`, `paint`, then `things`), culls, sorts and draws one frame |
-| `gfx_place(h, x, y, z)` | Reports `[across, down]` via `gfx_out(ptr, floats)` |
+| `frame(things, count, eye, direction, { width, height, sky, paint })` | Draws one frame |
+| `place(x, y, z) -> [across, down]` | Where a point was on screen in that frame, from 0 to 1 |
 
-And import WebGL 2 calls from `env` (`gl_program(vs, fs)`, `gl_uniform(prog, ptr, len)`, `gl_create_texture`, `gl_create_framebuffer`, `gl_create_buffer`, `gl_create_vertex_array`, `gl_bind_texture`, `gl_tex_storage_2d`, `gl_tex_parameter_i`, `gl_bind_framebuffer`, `gl_framebuffer_texture_2d`, `gl_bind_vertex_array`, `gl_bind_buffer`, `gl_buffer_alloc`, `gl_buffer_data`, `gl_buffer_sub_data`, `gl_enable_vertex_attrib_array`, `gl_vertex_attrib_pointer`, `gl_vertex_attrib_divisor`, `gl_active_texture`, `gl_viewport`, `gl_enable`, `gl_disable`, `gl_polygon_offset`, `gl_clear_color`, `gl_clear`, `gl_use_program`, `gl_uniform_1i`, `gl_uniform_3f`, `gl_uniform_matrix_4fv`, `gl_blend_func`, `gl_depth_mask`, `gl_draw_arrays_instanced`).
+A WebAssembly graphics module offers:
 
-- **Order.** A shadow pass from the sun (`SUN = unit(0.45, 0.75, 0.5)`, ortho 34, near 1, far 140, 2048×2048) with everything but glass (hidden boxes, boxes, hidden balls, balls), then the solid things in view, then the panes in view, farthest first (breaking ties by lower index).
-- **Colour.** A tint for each look, times the thing's shade. A shot takes `shade * 0.15 + paint * 0.85`. A thing with a stress of 0 or more takes a colour from blue to red by the square root of it.
-- **View.** Half the height is 0.62 over the aspect ratio, kept between 0.42 and 0.85, as a tangent.
-- **Mesh.** Static unit cube (36 vertices) then unit sphere (12 rings × 18 sides = 1,296 vertices) built with the sine and cosine below, interleaved `(px, py, pz, nx, ny, nz)`.
+| Function | Job |
+| --- | --- |
+| `gfx_new() -> h` | Sets up the shaders, shadow map and mesh |
+| `gfx_frame(h, count, width, height)` | Asks for its input with `gfx_in(ptr, floats)`, then draws. The input is eye, direction, sky and paint, 3 floats each, then `count` things |
+| `gfx_place(h, x, y, z)` | Answers through `gfx_out(ptr, floats)` |
+
+It calls WebGL 2 through functions named after WebGL's own, such as `gl_draw_arrays_instanced`.
+They are listed in `loadGraphics` in `web/load.js`. Shaders, textures and other objects are
+numbers there.
+
+- **Order.** A shadow pass from the sun with everything but glass: boxes out of view, boxes
+  in view, then balls the same way. Then the solid things in view, then the panes in view,
+  farthest first; of two equally far, the lower number first.
+- **Shadows.** 2,048 × 2,048 over a square 68 m wide. The sun is towards (0.45, 0.75, 0.5).
+- **Colour.** A tint for each look, times the thing's shade. A shot takes 0.15 of its shade
+  plus 0.85 of the paint colour. A thing with a stress of 0 or more takes a colour from blue
+  to red by the square root of it.
+- **View.** Half the height is 0.62 over the aspect ratio, kept between 0.42 and 0.85, as a
+  tangent.
+- **Mesh.** A cube, then a ball of 12 rings and 18 sides, with the sine and cosine below.
 
 The programs that run on the graphics card are in `web/shaders.js`. GLSL is a language of its
 own, so all graphics modules share them.

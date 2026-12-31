@@ -10,7 +10,7 @@ use std::cell::RefCell;
 use std::cmp::Ordering;
 use world::{Body, Meeting, World};
 
-const K_MAX_REPORTS: usize = 256;
+const MAX_REPORTS: usize = 256;
 
 unsafe extern "C" {
     fn phys_out(data: *const f32, floats: usize);
@@ -171,7 +171,7 @@ extern "C" fn phys_hits(h: u64) -> i32 {
         for i in 0..p.world.meetings.len() {
             let m = p.world.meetings[i];
             let (a_shot, b_shot) = (p.world.bodies[m.a].ball, p.world.bodies[m.b].ball);
-            if a_shot == b_shot || n == K_MAX_REPORTS {
+            if a_shot == b_shot || n == MAX_REPORTS {
                 continue;
             }
             p.put(m.place);
@@ -199,7 +199,7 @@ extern "C" fn phys_knocks(h: u64, count: i32) -> i32 {
             knocks.push(Knock { energy: 0.5 * mass * m.speed * m.speed, m });
         }
         knocks.sort_by(|x, y| y.energy.partial_cmp(&x.energy).unwrap_or(Ordering::Equal));
-        knocks.truncate((count.max(0) as usize).min(K_MAX_REPORTS));
+        knocks.truncate((count.max(0) as usize).min(MAX_REPORTS));
         for k in &knocks {
             p.put(k.m.place);
             p.out.extend_from_slice(&[k.energy, slot(k.m.b), slot(k.m.a)]);
@@ -222,7 +222,7 @@ extern "C" fn phys_snapped(h: u64) -> i32 {
 extern "C" fn phys_crushed(h: u64) -> i32 {
     with(h, |p| {
         for i in 1..p.world.bodies.len() {
-            if p.world.held || p.out.len() >= K_MAX_REPORTS {
+            if p.world.held || p.out.len() >= MAX_REPORTS {
                 break;
             }
             let b = &p.world.bodies[i];

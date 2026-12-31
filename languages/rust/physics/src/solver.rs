@@ -3,23 +3,27 @@
 
 use crate::matrix::{Sym3, abs_v, at_arm, inverse, least, length, most, mul_quat, reversed, unit_quat};
 use crate::world::{
-    ContactRow, JointRow, K_PER_SUB, K_STEP, K_SUB, K_SUBSTEPS, Manifold, Mass, Meeting, Motion, PointRow, Row, Shift, Softness, Touch,
-    World,
+    ContactRow, JointRow, Manifold, Mass, Meeting, Motion, PER_SUB, PointRow, Row, STEP, SUB, SUBSTEPS, Shift, Softness, Touch, World,
 };
 use math::{Quat, Vec3, v3};
 
-const K_GRAVITY: f32 = 10.0;
-const K_MOST_SPIN: f32 = 47.0;
-const K_PUSH_OUT: f32 = 3.0;
-const K_BOUNCE_SPEED: f32 = 1.0;
-const K_SAME_PLACE: f32 = 0.0025;
-const K_ROLLING: f32 = 0.05;
-const K_LIMP_FORCE: f32 = 8.0;
+const GRAVITY: f32 = 10.0;
+const MOST_SPIN: f32 = 47.0;
+const PUSH_OUT: f32 = 3.0;
+const BOUNCE_SPEED: f32 = 1.0;
+const SAME_PLACE: f32 = 0.0025;
+const ROLLING: f32 = 0.05;
+/// The share of its speed a part loses in a second, roughly.
+const DRAG: f32 = 0.05;
+const SPIN_DRAG: f32 = 0.6;
+/// Metres a second. Slower parts count as still.
+const STILL_SPEED: f32 = 0.05;
+const LIMP_FORCE: f32 = 8.0;
 
 fn softness(hertz: f32, damping: f32) -> Softness {
     let omega = std::f32::consts::TAU * hertz;
-    let a1 = 2.0 * damping + K_SUB * omega;
-    let a2 = K_SUB * omega * a1;
+    let a1 = 2.0 * damping + SUB * omega;
+    let a2 = SUB * omega * a1;
     let a3 = 1.0 / (1.0 + a2);
     Softness { bias: omega / a1, mass: a2 * a3, impulse: a3 }
 }
@@ -55,7 +59,6 @@ fn two_motions(motion: &mut [Motion], a: usize, b: usize) -> (&mut Motion, &mut 
 
 impl World {
     pub fn touch(&mut self, a: usize, b: usize, old: Option<&Touch>, m: &Manifold) {
-        let (k_parts, k_ground) = (softness(30.0, 10.0), softness(30.0, 10.0));
         let (p, q) = (&self.bodies[a], &self.bodies[b]);
         let (ma, mb) = (&self.mass[a], &self.mass[b]);
         let mut c = ContactRow {
@@ -68,7 +71,6 @@ impl World {
             per_b: mb.per_mass,
             friction: (p.friction * q.friction).sqrt(),
             bounce: most(p.bounce, q.bounce),
-            soft: if a == 0 { k_ground } else { k_parts },
             axis: m.axis,
             ..ContactRow::default()
         };
@@ -78,7 +80,7 @@ impl World {
             let point = m.points[i];
             c.place[i] = q.axes.to_local(point.from_b);
             let mut impulse = 0.0;
-            let mut best = K_SAME_PLACE;
+            let mut best = SAME_PLACE;
             if let Some(old) = old {
                 for k in 0..old.count {
                     let off = old.place[k] - c.place[i];
@@ -111,7 +113,7 @@ impl World {
     }
 
     fn prepare_joints(&mut self) {
-        let (k_strong, k_weak, k_limp) = (softness(50.0, 5.0), softness(20.0, 5.0), softness(1.0, 1.0));
+        let (strong, weak, limp) = (softness(50.0, 5.0), softness(20.0, 5.0), softness(1.0, 1.0));
         self.rows.clear();
         for (i, j) in self.joints.iter().enumerate() {
             if !self.bodies[j.b].awake {
@@ -125,7 +127,7 @@ impl World {
             let per_mass = ma.per_mass + mb.per_mass;
             let tilt = v3(off.x * side, off.y * side, off.z * side);
             let per_turn = ma.per_inertia + mb.per_inertia;
-            let hold = if j.force < 10000.0 { k_weak } else { k_strong };
+            let hold = if j.force < 10000.0 { weak } else { strong };
             let mut r = JointRow {
                 a: j.a,
                 b: j.b,
@@ -142,7 +144,7 @@ impl World {
                 twist_mass: inverse(per_turn),
                 hold,
                 spring: if j.limp {
-                    k_limp
+                    limp
                 } else if j.turn > 0.0 {
                     softness(j.turn, 1.0)
                 } else {
@@ -169,23 +171,23 @@ impl World {
         self.prepare_joints();
         self.shift.fill(Shift::default());
         self.shift.resize(self.bodies.len(), Shift::default());
-        for _ in 0..K_SUBSTEPS {
+        for _ in 0..SUBSTEPS {
             for &k in &self.awake_list {
                 let m = &mut self.motion[k];
-                m.v = m.v * (1.0 / (1.0 + 0.05 * K_SUB));
-                m.w = m.w * (1.0 / (1.0 + 0.6 * K_SUB));
-                m.v.y -= K_GRAVITY * K_SUB;
+                m.v = m.v * (1.0 / (1.0 + DRAG * SUB));
+                m.w = m.w * (1.0 / (1.0 + SPIN_DRAG * SUB));
+                m.v.y -= GRAVITY * SUB;
                 let spin = m.w.dot(m.w);
-                if spin > K_MOST_SPIN * K_MOST_SPIN {
-                    m.w = m.w * (K_MOST_SPIN / spin.sqrt());
+                if spin > MOST_SPIN * MOST_SPIN {
+                    m.w = m.w * (MOST_SPIN / spin.sqrt());
                 }
             }
             self.warm_start();
             self.solve_joints(true);
             self.solve_contacts(true);
             for &k in &self.awake_list {
-                self.shift[k].r#move = self.shift[k].r#move + self.motion[k].v * K_SUB;
-                self.shift[k].turn = self.shift[k].turn + self.motion[k].w * K_SUB;
+                self.shift[k].r#move = self.shift[k].r#move + self.motion[k].v * SUB;
+                self.shift[k].turn = self.shift[k].turn + self.motion[k].w * SUB;
             }
             self.solve_joints(false);
             self.solve_contacts(false);
@@ -220,14 +222,14 @@ impl World {
     }
 
     fn solve_joints(&mut self, biased: bool) {
-        let k_rigid = Softness::default();
+        let rigid = Softness::default();
         for r in &mut self.rows {
             let (ma, mb) = (self.mass[r.a], self.mass[r.b]);
             let (sa, sb) = (self.shift[r.a], self.shift[r.b]);
             let (a, b) = two_motions(&mut self.motion, r.a, r.b);
             let turned_by = sb.turn - sa.turn;
             {
-                let s = if r.springy || biased { r.spring } else { k_rigid };
+                let s = if r.springy || biased { r.spring } else { rigid };
                 let off = r.tilt + turned_by;
                 let p = r.twist_mass * (b.w - a.w + off * s.bias) * -s.mass - r.twist * s.impulse;
                 r.twist = r.twist + p;
@@ -237,7 +239,7 @@ impl World {
             if r.limp {
                 let (room, closing) = (r.room - r.axis.dot(turned_by), r.axis.dot(b.w - a.w));
                 let bias = if room > 0.0 {
-                    room * K_PER_SUB
+                    room * PER_SUB
                 } else if biased {
                     room * r.hold.bias
                 } else {
@@ -248,7 +250,7 @@ impl World {
                 a.w = a.w + ma.per_inertia * (r.axis * p);
                 b.w = b.w - mb.per_inertia * (r.axis * p);
             }
-            let s = if biased { r.hold } else { k_rigid };
+            let s = if biased { r.hold } else { rigid };
             let gap = r.gap + (sb.r#move + sb.turn.cross(r.from_b)) - (sa.r#move + sa.turn.cross(r.from_a));
             let rate = (b.v + b.w.cross(r.from_b)) - (a.v + a.w.cross(r.from_a));
             let p = r.push_mass * (rate + gap * s.bias) * -s.mass - r.push * s.impulse;
@@ -261,6 +263,7 @@ impl World {
     }
 
     fn solve_contacts(&mut self, biased: bool) {
+        let contact = softness(30.0, 10.0);
         for c in &mut self.contacts {
             let (sa, sb) = (self.shift[c.a], self.shift[c.b]);
             let (a, b) = two_motions(&mut self.motion, c.a, c.b);
@@ -270,11 +273,11 @@ impl World {
                 let gap = p.gap + c.normal.dot(sb.r#move - sa.r#move) + sb.turn.dot(p.row.arm_b) - sa.turn.dot(p.row.arm_a);
                 let (mut bias, mut mass, mut give) = (0.0, 1.0, 0.0);
                 if gap > 0.0 {
-                    bias = gap * K_PER_SUB;
+                    bias = gap * PER_SUB;
                 } else if biased {
-                    bias = most(c.soft.mass * gap * c.soft.bias, -K_PUSH_OUT);
-                    mass = c.soft.mass;
-                    give = c.soft.impulse;
+                    bias = most(contact.mass * gap * contact.bias, -PUSH_OUT);
+                    mass = contact.mass;
+                    give = contact.impulse;
                 }
                 let before = p.row.impulse;
                 let wanted = before - p.row.mass * (mass * speed(&p.row, c.normal, a, b) + bias) - give * before;
@@ -311,7 +314,7 @@ impl World {
             let (a, b) = two_motions(&mut self.motion, c.a, c.b);
             for i in c.first..c.first + c.count {
                 let p = &mut self.points[i];
-                if p.speed > -K_BOUNCE_SPEED || p.total == 0.0 {
+                if p.speed > -BOUNCE_SPEED || p.total == 0.0 {
                     continue;
                 }
                 let before = p.row.impulse;
@@ -353,18 +356,18 @@ impl World {
                 }
             }
             self.touches.push(t);
-            if fastest < -K_BOUNCE_SPEED {
+            if fastest < -BOUNCE_SPEED {
                 let b = &self.bodies[c.b];
                 self.meetings.push(Meeting { place: b.at + b.axes.mul_vec(c.place[hardest - c.first]), speed: -fastest, a: c.a, b: c.b });
             }
-            self.bodies[c.a].load += pressed * (0.5 / K_STEP);
-            self.bodies[c.b].load += pressed * (0.5 / K_STEP);
+            self.bodies[c.a].load += pressed * (0.5 / STEP);
+            self.bodies[c.b].load += pressed * (0.5 / STEP);
             for idx in [c.a, c.b] {
                 if !self.bodies[idx].ball {
                     continue;
                 }
                 let w = &mut self.motion[idx].w;
-                let (spin, slower) = (length(*w), K_ROLLING * self.bodies[idx].half.x * pressed * self.bodies[idx].per_inertia.x);
+                let (spin, slower) = (length(*w), ROLLING * self.bodies[idx].half.x * pressed * self.bodies[idx].per_inertia.x);
                 *w = if spin > slower { *w * ((spin - slower) / spin) } else { Vec3::default() };
             }
         }
@@ -381,7 +384,7 @@ impl World {
             let vw = abs_v(b.axes.to_local(self.motion[i].w));
             let varc = v3(vw.y * b.half.z + vw.z * b.half.y, vw.z * b.half.x + vw.x * b.half.z, vw.x * b.half.y + vw.y * b.half.x);
             let sp = length(self.motion[i].v) + length(varc);
-            b.still = if most(sp, 0.5 * moved * (1.0 / K_STEP)) > 0.05 { 0.0 } else { b.still + K_STEP };
+            b.still = if most(sp, 0.5 * moved * (1.0 / STEP)) > STILL_SPEED { 0.0 } else { b.still + STEP };
             self.refresh(i);
         }
         self.grid_fresh = false;
@@ -395,8 +398,8 @@ impl World {
             j.push = r.push;
             j.twist = r.twist;
             j.stop = r.stop;
-            let pull = length(r.push) * K_PER_SUB / if j.limp { j.force * K_LIMP_FORCE } else { j.force };
-            let bend = if j.limp { 0.0 } else { length(r.twist) * K_PER_SUB / j.torque };
+            let pull = length(r.push) * PER_SUB / if j.limp { j.force * LIMP_FORCE } else { j.force };
+            let bend = if j.limp { 0.0 } else { length(r.twist) * PER_SUB / j.torque };
             let mut part = most(pull, bend);
             if self.held {
                 part = least(part, 1.0);

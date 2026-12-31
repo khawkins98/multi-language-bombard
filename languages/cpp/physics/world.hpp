@@ -21,7 +21,7 @@ struct Body {
     float mass = 0, friction = 0, bounce = 0, strength = 0;
     float per_mass = 0;
     Vec3 per_inertia{};  // About the part's own axes.
-        float still = 0;   // For how long, in seconds.
+    float still = 0;  // For how long, in seconds.
     std::size_t island = 0;  // Parts that sleep together share one.
     float load = 0, strain = 0;
     // Worked out from the pose whenever it changes.
@@ -99,7 +99,6 @@ struct ContactRow {
     int count;
     Vec3 normal, side[2];
     float per_a, per_b, friction, bounce;
-    Softness soft{};
     Row slide[2]{};
     Vec3 twist_a{}, twist_b{};
     float twist_mass = 0, twist = 0, lever = 0;

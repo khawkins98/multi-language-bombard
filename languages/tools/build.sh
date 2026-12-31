@@ -11,10 +11,10 @@ optimise() {
     "$LLVM/wasm-opt" -O3 --enable-simd --enable-threads --enable-bulk-memory --enable-bulk-memory-opt --enable-sign-ext --enable-mutable-globals \
         --enable-nontrapping-float-to-int --enable-multivalue --enable-reference-types "$1" -o "$2"
 }
-module="--no-entry -sALLOW_MEMORY_GROWTH -sINITIAL_MEMORY=8MB -sSTACK_SIZE=1MB -sERROR_ON_UNDEFINED_SYMBOLS=0 -Wno-undefined"
+module="--no-entry -sALLOW_MEMORY_GROWTH -sSTACK_SIZE=1MB -sERROR_ON_UNDEFINED_SYMBOLS=0 -Wno-undefined"
 
 build_box3d() {
-    "$EMSCRIPTEN/emcc" -O3 -DNDEBUG -msimd128 -Wall -Wextra -I"$TOOLS/box3d/include" box3d/physics.c "$TOOLS/box3d/libbox3d.a" $module -o dist/physics-box3d.wasm
+    "$EMSCRIPTEN/emcc" -O3 -DNDEBUG -msimd128 -Wall -Wextra -I"$TOOLS/box3d/include" box3d/physics.c "$TOOLS/box3d/libbox3d.a" $module -sINITIAL_MEMORY=8MB -o dist/physics-box3d.wasm
 }
 
 build_blood() {
@@ -35,7 +35,7 @@ build_cpp() {
     "$EMSCRIPTEN/em++" -std=c++23 -O3 -flto -DNDEBUG -msimd128 -ffp-contract=off \
         -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST -fsanitize=signed-integer-overflow,unsigned-integer-overflow \
         -fsanitize-trap=signed-integer-overflow,unsigned-integer-overflow -fno-exceptions -fno-rtti -Wall -Wextra \
-        "cpp/$1/"*.cpp $module -o "dist/$1-cpp.wasm"
+        "cpp/$1/"*.cpp $module -sINITIAL_MEMORY=2MB -o "dist/$1-cpp.wasm"
 }
 
 build_rust() {

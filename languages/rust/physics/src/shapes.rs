@@ -1,10 +1,10 @@
 //! Where two shapes meet.
 
 use crate::matrix::{abs_v, least, length, most};
-use crate::world::{Body, K_MARGIN, K_STEP, Manifold, Point};
+use crate::world::{Body, MARGIN, Manifold, Point, STEP};
 use math::{Vec3, v3};
 
-const K_FACES_FIRST: f32 = 0.004;
+const FACES_FIRST: f32 = 0.004;
 
 fn list(v: Vec3) -> [f32; 3] {
     [v.x, v.y, v.z]
@@ -73,8 +73,8 @@ fn four_of(input: &Outline, margin: f32) -> Outline {
     if near.count <= 4 {
         return near;
     }
-    const K_BIAS: f32 = 0.95;
-    let tol = K_MARGIN * K_MARGIN;
+    const BIAS: f32 = 0.95;
+    let tol = MARGIN * MARGIN;
     let mut out = Outline::default();
 
     let mut best_i = near.count;
@@ -97,7 +97,7 @@ fn four_of(input: &Outline, margin: f32) -> Outline {
         let (du, dv) = (c.u - a.u, c.v - a.v);
         let deep = most(0.0, -c.gap);
         let score = du * du + dv * dv + 4.0 * deep * deep;
-        if K_BIAS * score > best {
+        if BIAS * score > best {
             best = score;
             best_i = i;
         }
@@ -115,7 +115,7 @@ fn four_of(input: &Outline, margin: f32) -> Outline {
     for i in 0..near.count {
         let c = near.corners[i];
         let area = bau * (c.v - a.v) - bav * (c.u - a.u);
-        if K_BIAS * area.abs() >= best {
+        if BIAS * area.abs() >= best {
             best = area.abs();
             best_i = i;
             best_area = area;
@@ -136,7 +136,7 @@ fn four_of(input: &Outline, margin: f32) -> Outline {
         let u2 = sign * ((p.u - b.u) * (c.v - b.v) - (p.v - b.v) * (c.u - b.u));
         let u3 = sign * ((p.u - c.u) * (a.v - c.v) - (p.v - c.v) * (a.u - c.u));
         let score = most(u1, most(u2, u3));
-        if K_BIAS * score > best {
+        if BIAS * score > best {
             best = score;
             best_i = i;
         }
@@ -167,7 +167,7 @@ fn shared_face(box_half: [f32; 3], other: [f32; 3], to_other: [f32; 3], turn: [[
         face = cut(&face, false, s, box_half[u]);
         face = cut(&face, true, s, box_half[v]);
     }
-    four_of(&face, K_MARGIN)
+    four_of(&face, MARGIN)
 }
 
 fn boxes(a: &Body, b: &Body, hint: i32, out: &mut Manifold) -> bool {
@@ -188,7 +188,7 @@ fn boxes(a: &Body, b: &Body, hint: i32, out: &mut Manifold) -> bool {
     let mut face = 0;
     for i in 0..3 {
         let gap = to_b[i].abs() - (ha[i] + hb[0] * size[i][0] + hb[1] * size[i][1] + hb[2] * size[i][2]);
-        if gap > K_MARGIN {
+        if gap > MARGIN {
             return false;
         }
         let score = gap + if i as i32 == hint { 0.005 } else { 0.0 };
@@ -199,10 +199,10 @@ fn boxes(a: &Body, b: &Body, hint: i32, out: &mut Manifold) -> bool {
     }
     for j in 0..3 {
         let gap = to_a[j].abs() - (hb[j] + ha[0] * size[0][j] + ha[1] * size[1][j] + ha[2] * size[2][j]);
-        if gap > K_MARGIN {
+        if gap > MARGIN {
             return false;
         }
-        let score = gap + if (3 + j) as i32 == hint { 0.005 } else { -K_FACES_FIRST };
+        let score = gap + if (3 + j) as i32 == hint { 0.005 } else { -FACES_FIRST };
         if score > best_face {
             best_face = score;
             face = 3 + j;
@@ -223,7 +223,7 @@ fn boxes(a: &Body, b: &Body, hint: i32, out: &mut Manifold) -> bool {
             let span = ha[i1] * size[i2][j] + ha[i2] * size[i1][j] + hb[j1] * size[i][j2] + hb[j2] * size[i][j1];
             let inv = 1.0 / l2.sqrt();
             let gap = (middle - span) * inv;
-            if gap > K_MARGIN {
+            if gap > MARGIN {
                 return false;
             }
             let limit = 0.1 / inv;
@@ -238,7 +238,7 @@ fn boxes(a: &Body, b: &Body, hint: i32, out: &mut Manifold) -> bool {
         }
     }
 
-    if edge > best_face + K_FACES_FIRST {
+    if edge > best_face + FACES_FIRST {
         let (ea, eb) = (a.axes.cols[edge_a], b.axes.cols[edge_b]);
         let mut n = ea.cross(eb).unit();
         if n.dot(apart) < 0.0 {
@@ -316,7 +316,7 @@ fn ball_and_box(ball: &Body, rbox: &Body, approach: Vec3, ball_first: bool, out:
     let (n, on_box, gap);
     if distance > 1e-6 {
         let g = distance - radius;
-        if g > K_MARGIN {
+        if g > MARGIN {
             let path = rbox.axes.to_local(approach);
             let (from, mv, half) = (list(middle), list(path), list(rbox.half));
             let (mut enter, mut leave, mut axis) = (0.0_f32, 1.0_f32, 3usize);
@@ -381,7 +381,7 @@ fn balls(a: &Body, b: &Body, out: &mut Manifold) -> bool {
     let apart = b.at - a.at;
     let distance = length(apart);
     let gap = distance - a.half.x - b.half.x;
-    if gap > K_MARGIN {
+    if gap > MARGIN {
         return false;
     }
     let n = if distance > 1e-6 { apart * (1.0 / distance) } else { v3(0.0, 1.0, 0.0) };
@@ -406,7 +406,7 @@ pub fn collide(a: &Body, b: &Body, approach: Vec3, hint: i32, out: &mut Manifold
 }
 
 pub fn collide_ground(b: &Body, velocity: Vec3, out: &mut Manifold) -> bool {
-    let margin = K_MARGIN + most(-velocity.y * K_STEP, 0.0);
+    let margin = MARGIN + most(-velocity.y * STEP, 0.0);
     if b.low.y > margin || b.at.x.abs() > 150.0 || b.at.z.abs() > 150.0 {
         return false;
     }
