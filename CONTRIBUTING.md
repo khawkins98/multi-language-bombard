@@ -15,7 +15,10 @@ Use [Conventional Commits](https://www.conventionalcommits.org/) for both:
 
 Keep each commit to one coherent change.
 
-## Pull requests
+## Branches and pull requests
+
+Branch ongoing integration work from `dev`. Pull requests merge by squash only,
+using the PR title and description as the resulting commit message.
 
 Lead with the problem and the resulting behaviour. Report only the checks that
 actually ran, and name the devices and browsers that were not tested. A desktop
