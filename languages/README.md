@@ -38,8 +38,8 @@ To use your own sounds, put the files in `web/` and name them at the top of
 | `web/` | The page, the JavaScript graphics, shaders, sound and benchmark |
 | `tools/` | Setup, build, checks and timings |
 
-The `Publish the language comparison` workflow puts the page on GitHub Pages. It runs only
-when someone starts it, and it has not been used yet.
+The `Publish the language comparison` workflow publishes the page to GitHub Pages on
+every push to `main`, or when someone starts it by hand.
 
 ## What we measured
 

@@ -17,7 +17,7 @@ Keep each commit to one coherent change.
 
 ## Branches and pull requests
 
-Branch ongoing integration work from `dev`. Pull requests merge by squash only,
+Branch feature work from `main`. Pull requests merge by squash only,
 using the PR title and description as the resulting commit message.
 
 Lead with the problem and the resulting behaviour. Report only the checks that
