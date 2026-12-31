@@ -1,0 +1,55 @@
+namespace bombard
+
+/// Lists what the graphics module should draw. Nothing in this file changes the game.
+pub struct DrawingList {
+    things: Vec<Thing> = []
+    stress: Vec<f32> = []
+}
+
+/// The camera looks at where a shot is after this much flat distance.
+priv const LOOK_RANGE: f32 = 23.5
+
+/// Two boxes make an eight-sided barrel, with a breech and two wheels.
+priv fn DrawingList.put_cannon(mut l: DrawingList, g: Game) {
+    let d = g.aim_dir()
+    let base = g.barrel_base().minus(d.times(g.kick * 0.5))
+    let cy = cos(-g.yaw * 0.5)
+    let sy = sin(-g.yaw * 0.5)
+    let cp = cos(g.pitch * 0.5)
+    let sp = sin(g.pitch * 0.5)
+    let q = Quat { x: cy * sp, y: sy * cp, z: -sy * sp, w: cy * cp }
+    // The same turn, then 45 degrees about the barrel's own length.
+    let s: f32 = 0.3826834
+    let c: f32 = 0.9238795
+    let q45 = Quat { x: q.x * c + q.y * s, y: q.y * c - q.x * s, z: q.w * s + q.z * c, w: q.w * c - q.z * s }
+    let mid = base.plus(d.times(0.8))
+    let barrel = v3(0.17, 0.17, 1.1)
+    let metal = Look.Metal.number()
+    let shot = Look.Shot.number()
+    l.things.push(Thing { at: mid, turn: q, half: barrel, shade: 0.24, look: metal })
+    l.things.push(Thing { at: mid, turn: q45, half: barrel, shade: 0.22, look: metal })
+    l.things.push(Thing { at: base.plus(d.times(-0.3)), turn: q, half: v3(0.24, 0.24, 0.24), shade: 0.2, shape: BALL, look: shot })
+    let side = v3(cos(g.yaw), 0.0, sin(g.yaw)).times(0.45)
+    let axle = v3(base.x + d.x * 0.5, 0.6, base.z + d.z * 0.5)
+    for at in [axle.plus(side), axle.minus(side)] {
+        l.things.push(Thing { at, turn: Quat { y: sy, w: cy }, half: v3(0.08, 0.6, 0.6), shade: 0.4, shape: BALL, look: shot })
+    }
+}
+
+pub fn DrawingList.draw(mut l: DrawingList, g: Game, show_stress: bool) needs { Phys, Gfx } {
+    l.things.clear()
+    l.things.push(Thing { at: v3(0.0, -1.0, 0.0), half: v3(150.0, 1.0, 150.0), shade: 0.66, look: Look.Ground.number() })
+    l.put_cannon(g)
+    l.stress = Vec.filled(g.parts.len(), NO_STRESS)
+    if show_stress { Phys.stress(mut l.stress) }
+    for i in 0..g.parts.len() {
+        let part = g.parts[i]
+        if !part.live { continue }
+        let pose = g.poses[i]
+        let shape = if part.material is .Shot(_) { BALL } else { BOX }
+        l.things.push(Thing { at: pose.at, turn: pose.turn, half: part.half, shade: part.shade, shape, look: part.look.number(), stress: l.stress[i] })
+    }
+    let eye = v3(EYE.x, EYE.y + g.kick * 0.04, EYE.z + g.kick * 0.12)
+    let target = g.flight(LOOK_RANGE / (g.picked.spec().speed * cos(g.pitch)))
+    Gfx.frame(l.things, Camera { eye, direction: target.minus(eye).unit() })
+}

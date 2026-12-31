@@ -13,4 +13,7 @@ export const PLAYS = [
     { name: "watchtower, bomb", level: 2, steps: 1000, shots: [[160, 2, [0, 0.6, 2.4]], [400, 0, [0, 2, 2.2]], [500, 0, [0, 4, 2.2]]] },
     { name: "cottage, three bouncy balls", level: 0, steps: 900, shots: [[160, 3, [-2.5, 1.3, 2]], [230, 3, [0, 2.6, 2]], [300, 3, [2.5, 1.3, 2]]] },
     SIEGE,
+    { name: "small manor, one of each", level: 4, steps: 900, shots: [[160, 4, [2.4, 1.6, 2]], [230, 0, [-3, 1, 2]], [300, 1, [0, 4, 2]], [370, 2, [3, 2, 2]], [440, 3, [-1, 5, 2]]] },
+    { name: "manor, grapeshot and boulders", level: 5, steps: 500, shots: [[160, 4, [-4, 2, 2]], [230, 1, [3, 3, 2]], [300, 4, [0, 5, 2]], [370, 1, [-6, 6, 2]]] },
+    { name: "great manor, three shots", level: 6, steps: 340, shots: [[160, 4, [-5, 4, 2]], [220, 1, [6, 3, 2]], [280, 0, [0, 8, 2]]] },
 ];

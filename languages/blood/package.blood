@@ -6,11 +6,7 @@ Package {
     caps: []
     test_caps: []
     ffi: Ffi {
-        symbols: ["phys_*", "gl_*", "snd_*", "game_*"]
-        common: Link {
-            lib_dirs: ["vendor/lib"]
-            libs: ["bombard_phys", "box3d", "compiler_rt"]
-            ld_flags: ["--allow-undefined"]
-        }
+        symbols: ["phys_*", "gfx_*", "gl_*", "snd_*", "game_*"]
+        common: Link { ld_flags: ["--allow-undefined"] }
     }
 }

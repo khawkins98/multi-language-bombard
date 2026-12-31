@@ -6,14 +6,14 @@
 //
 // Browser clocks can be as coarse as one millisecond, so blocks are long enough for one step to matter little, and
 // the reported spread allows for it.
-import { PHASE, load } from "./load.js";
+import { PHASE, loadGame, loadPhysics } from "./load.js";
 import { SIEGE } from "./plays.js";
 
 const BLOCK_STEPS = 50;
 const RULES_BATCH = 1000;
 const DRAW_BATCH = 3000;
 const REPEATS = 3;
-const silent = { mesh() {}, instances() {}, beginShadow() {}, beginMain() {}, draw() {} };
+const silent = { frame() {} };
 
 export const MEASURES = [
     { key: "whole", name: "Whole game", unit: "ms", note: "each step of a siege, nearly all of it physics" },
@@ -36,10 +36,10 @@ function clockStep(clock) {
 }
 
 // One round. Each measure gives a list of block times; the same block does the same work in every round.
-async function round(module, timePhysics, clock) {
+async function round(module, physicsModule, timePhysics, clock) {
     const blocks = { whole: [], physics: [], rules: [], draw: [], start: [] };
     let t = clock();
-    const game = await load(module, silent);
+    const world = await loadPhysics(physicsModule), game = await loadGame(module, world, silent);
     game.start(SIEGE.level);
     blocks.start.push(clock() - t);
 
@@ -54,10 +54,10 @@ async function round(module, timePhysics, clock) {
         }
         if (timePhysics) {
             const before = clock();
-            game.physics();
+            game.step();
             physics += clock() - before;
         } else {
-            game.physics();
+            game.step();
         }
         game.rules();
         if ((i + 1) % BLOCK_STEPS === 0) {
@@ -75,10 +75,10 @@ async function round(module, timePhysics, clock) {
         for (let i = 0; i < RULES_BATCH; i++) game.rules();
         blocks.rules.push(clock() - t);
         t = clock();
-        for (let i = 0; i < DRAW_BATCH; i++) game.draw(1.5);
+        for (let i = 0; i < DRAW_BATCH; i++) game.draw({});
         blocks.draw.push(clock() - t);
     }
-    return { blocks, parts: game.read("parts"), memory: game.memory() };
+    return { blocks, parts: game.read("parts"), memory: game.memory() + world.memory() };
 }
 
 function estimate(rounds) {
@@ -97,10 +97,10 @@ function estimate(rounds) {
  * Runs `rounds` timed rounds (at least two) after one warm-up round, and returns for each language the figures in MEASURES plus
  * `parts`, `memory` and `spread`: how far apart the odd and even rounds are, as a fraction of each figure,
  * plus one step of the clock.
- * `physics` is missing when the clock is too coarse to time it. `modules` maps a language to a compiled
- * WebAssembly.Module. `progress(done, total)` may return a promise. `clock` answers in milliseconds.
+ * `physics` is missing when the clock is too coarse to time it. `modules` maps a language to its
+ * game, compiled; `physicsModule` is what they all run on. `progress(done, total)` may return a promise. `clock` answers in milliseconds.
  */
-export async function compare(modules, rounds, progress = () => {}, clock = () => performance.now()) {
+export async function compare(modules, physicsModule, rounds, progress = () => {}, clock = () => performance.now()) {
     if (!(rounds >= 2)) throw new Error("The timing needs at least two rounds.");
     const names = Object.keys(modules);
     const step = clockStep(clock), timePhysics = step < 0.2;
@@ -110,7 +110,7 @@ export async function compare(modules, rounds, progress = () => {}, clock = () =
     for (let r = 0; r <= rounds; r++) {
         for (let i = 0; i < names.length; i++) {
             const name = names[(i + r) % names.length];
-            const result = await round(modules[name], timePhysics, clock);
+            const result = await round(modules[name], physicsModule, timePhysics, clock);
             if (r > 0) kept[name].push(result);
             await progress(++done, total);
         }

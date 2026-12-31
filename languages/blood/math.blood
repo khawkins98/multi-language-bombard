@@ -1,5 +1,6 @@
 namespace bombard
 
+/// Vectors, rotations and trigonometry, shared by the three modules.
 @repr(C) @derive(Copy)
 pub struct Vec3 { x: f32 = 0.0, y: f32 = 0.0, z: f32 = 0.0 }
 
@@ -14,45 +15,32 @@ pub fn Vec3.unit(a: Vec3) -> Vec3 { a.times(1.0 / a.dot(a).sqrt()) }
 @repr(C) @derive(Copy)
 pub struct Quat { x: f32 = 0.0, y: f32 = 0.0, z: f32 = 0.0, w: f32 = 1.0 }
 
-/// Column-major, as WebGL expects.
-pub fn mat_mul(a: [f32; 16], b: [f32; 16]) -> [f32; 16] {
-    let m: [f32; 16] = [0.0; 16]
-    for c in 0..4 {
-        for r in 0..4 {
-            let sum: f32 = 0.0
-            for k in 0..4 { sum += a[k * 4 + r] * b[c * 4 + k] }
-            m[c * 4 + r] = sum
-        }
+/// Sine or cosine by the formula in CONTRACT.md, so that every language gets the same bits.
+priv fn wave(x: f32, quarters: i32) -> f32 {
+    let k: f32 = (x * 0.63661977 + 0.5).floor()
+    let r: f32 = (x - k * 1.5707964) + k * 4.371139e-8
+    let s: f32 = r * r
+    let q = (k.to_i32() + quarters) & 3
+    let v: f32 = if q & 1 == 1 {
+        1.0 + s * (-0.5 + s * (0.041666638 + s * -0.0013888378))
+    } else {
+        r + r * s * (-0.16666667 + s * (0.008333331 + s * -0.00019840874))
     }
-    m
+    if q & 2 == 2 { -v } else { v }
 }
 
-pub fn mat_look(eye: Vec3, dir: Vec3) -> [f32; 16] {
-    let s = dir.cross(v3(0.0, 1.0, 0.0)).unit()
-    let u = s.cross(dir)
-    [
-        s.x, u.x, -dir.x, 0.0,
-        s.y, u.y, -dir.y, 0.0,
-        s.z, u.z, -dir.z, 0.0,
-        -s.dot(eye), -u.dot(eye), dir.dot(eye), 1.0,
-    ]
-}
+pub fn sin(x: f32) -> f32 { wave(x, 0) }
+pub fn cos(x: f32) -> f32 { wave(x, 1) }
 
-pub fn mat_perspective(half_tan: f32, aspect: f32, near: f32, far: f32) -> [f32; 16] {
-    let f: f32 = 1.0 / half_tan
-    [
-        f / aspect, 0.0, 0.0, 0.0,
-        0.0, f, 0.0, 0.0,
-        0.0, 0.0, (far + near) / (near - far), -1.0,
-        0.0, 0.0, 2.0 * far * near / (near - far), 0.0,
-    ]
-}
-
-pub fn mat_ortho(half: f32, near: f32, far: f32) -> [f32; 16] {
-    [
-        1.0 / half, 0.0, 0.0, 0.0,
-        0.0, 1.0 / half, 0.0, 0.0,
-        0.0, 0.0, 2.0 / (near - far), 0.0,
-        0.0, 0.0, (far + near) / (near - far), 1.0,
-    ]
+pub fn atan2(y: f32, x: f32) -> f32 {
+    let ax: f32 = x.abs()
+    let ay: f32 = y.abs()
+    let (low, high) = if ax < ay { (ax, ay) } else { (ay, ax) }
+    if high == 0.0 { return 0.0 }
+    let a: f32 = low / high
+    let s: f32 = a * a
+    let r: f32 = a * (0.999866 + s * (-0.3302995 + s * (0.180141 + s * (-0.085133 + s * 0.0208351))))
+    if ay > ax { r = 1.5707964 - r }
+    if x < 0.0 { r = std.f32.PI - r }
+    if y < 0.0 { -r } else { r }
 }

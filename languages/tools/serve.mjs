@@ -18,4 +18,4 @@ const handle = (request, response) => {
 };
 // Wi-Fi only: other interfaces can be VPNs. Pass an address as the second argument to use another one.
 const wifi = process.argv[3] ?? networkInterfaces().en0?.find((i) => i.family === "IPv4")?.address;
-for (const host of ["127.0.0.1", wifi].filter(Boolean)) createServer(handle).listen(port, host, () => console.log(`http://${host}:${port}/`));
+for (const host of new Set(["127.0.0.1", wifi].filter(Boolean))) createServer(handle).listen(port, host, () => console.log(`http://${host}:${port}/`));

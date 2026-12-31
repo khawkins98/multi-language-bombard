@@ -108,4 +108,13 @@ export const RECIPES = {
         m.noise({ high: 220, decay: 0.7, gain: 4, attack: 0.06 });
         for (let i = 0; i < 18; i++) m.noise({ low: 500, high: 2600, decay: 0.01 + m.random() * 0.02, gain: 0.7, at: 0.3 + m.random() * 1.1 });
     }),
+    glass: (seed) => sound(1.1, seed, (m) => {
+        m.noise({ low: 2500, high: 12000, decay: 0.025, gain: 2.4 });
+        // Shards ringing as they land, each at its own pitch.
+        for (let i = 0; i < 22; i++) {
+            const at = (i / 22) ** 1.5 * 0.7 + m.random() * 0.03, pitch = 2200 + m.random() * 4800;
+            m.tone({ from: pitch, decay: 0.02 + m.random() * 0.05, gain: 0.55 * (1 - i / 26), at });
+            m.tone({ from: pitch * 1.62, decay: 0.015 + m.random() * 0.02, gain: 0.3 * (1 - i / 26), at });
+        }
+    }),
 };

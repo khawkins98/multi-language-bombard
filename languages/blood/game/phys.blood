@@ -1,0 +1,34 @@
+namespace bombard
+
+@repr(C) @derive(Copy)
+pub struct Pose { at: Vec3 = Vec3 {}, turn: Quat = Quat {} }
+
+/// A hit by a shot. `solid` is 1 for a part and 0 for the ground.
+@repr(C) @derive(Copy)
+pub struct Hit { at: Vec3 = Vec3 {}, speed: f32 = 0.0, slot: f32 = 0.0, solid: f32 = 0.0 }
+
+/// Two things meeting. `b` is -1 when the other one is the ground.
+@repr(C) @derive(Copy)
+pub struct Knock { at: Vec3 = Vec3 {}, energy: f32 = 0.0, a: f32 = 0.0, b: f32 = 0.0 }
+
+/// The physics module; see ../../CONTRACT.md.
+pub extern service Phys {
+    fn reset() = "phys_reset"
+    fn hold(on: i32) = "phys_hold"
+    fn block(x: f32, y: f32, z: f32, qx: f32, qy: f32, qz: f32, qw: f32, hx: f32, hy: f32, hz: f32, density: f32, friction: f32, strength: f32) -> i32 = "phys_box"
+    fn chunk(from: i32, ox: f32, oy: f32, oz: f32, hx: f32, hy: f32, hz: f32, density: f32) -> i32 = "phys_chunk"
+    fn ball(x: f32, y: f32, z: f32, vx: f32, vy: f32, vz: f32, radius: f32, density: f32, bounce: f32) -> i32 = "phys_ball"
+    fn remove(slot: i32) = "phys_remove"
+    fn weld(a: i32, b: i32, x: f32, y: f32, z: f32, force: f32, torque: f32, turn: f32) = "phys_weld"
+    fn limb(a: i32, b: i32, x: f32, y: f32, z: f32, force: f32, torque: f32, bend: f32, figure: i32) = "phys_limb"
+    fn blast(x: f32, y: f32, z: f32, radius: f32, impulse: f32) = "phys_blast"
+    fn hits(mut out: [Hit]) -> i32 = "phys_hits"
+    fn knocks(mut out: [Knock]) -> i32 = "phys_knocks"
+    fn snapped(mut out: Vec3) -> i32 = "phys_snapped"
+    fn crushed(mut out: [f32]) -> i32 = "phys_crushed"
+    fn poses(mut out: [Pose]) = "phys_poses"
+    fn stress(mut out: [f32]) = "phys_stress"
+    fn ray(ax: f32, ay: f32, az: f32, bx: f32, by: f32, bz: f32, mut out: Vec3) -> i32 = "phys_ray"
+    fn awake() -> i32 = "phys_awake"
+    fn broken() -> i32 = "phys_broken"
+}

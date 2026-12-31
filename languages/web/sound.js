@@ -12,7 +12,7 @@ const MOST_AT_ONCE = 28;
 const EAR = [0, 2.5, 30]; // Where the player stands.
 const SPEED_OF_SOUND = 343;
 // How loud each sound is against the others, before energy and distance.
-const LEVEL = { fire: 0.9, timber: 0.55, stone: 0.5, ground: 0.6, bounce: 0.6, snap: 0.6, crack: 0.75, blast: 1 };
+const LEVEL = { fire: 0.9, timber: 0.55, stone: 0.5, ground: 0.6, bounce: 0.6, snap: 0.6, crack: 0.75, blast: 1, glass: 0.6 };
 // Only so many of the same sound in a row, or a falling tower turns into noise.
 const GAP = 0.022;
 

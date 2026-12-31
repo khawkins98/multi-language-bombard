@@ -1,0 +1,396 @@
+namespace bombard
+
+/// Everything here only places parts; the rules never look at a level again once it is built.
+@derive(Copy, Eq)
+pub enum Level { Cottage, Footbridge, Watchtower, Siege, SmallManor, Manor, GreatManor }
+
+pub fn Level.from_index(i: i32) -> Level {
+    match i { 0 => .Cottage, 1 => .Footbridge, 2 => .Watchtower, 4 => .SmallManor, 5 => .Manor, 6 => .GreatManor, _ => .Siege }
+}
+
+pub fn Level.shots(l: Level) -> u32 {
+    match l { .Cottage | .Watchtower => 3, .Footbridge => 2, .SmallManor => 6, .Siege | .Manor => 8, .GreatManor => 12 }
+}
+
+pub fn Level.build(l: Level, mut g: Game) needs { Phys } {
+    match l {
+        .Cottage => g.cottage(0.0, 0.0)
+        .Footbridge => g.bridge(0.0, -2.0, 5)
+        .Watchtower => g.tower(0.0, 0.0, 20)
+        .Siege => {
+            g.tower(-7.0, 0.0, 20)
+            g.bridge(9.0, -2.0, 5)
+            g.tower(-14.0, -8.0, 20)
+            g.tower(-1.0, -12.0, 20)
+            g.tower(7.0, -14.0, 20)
+            g.tower(-21.0, 0.0, 20)
+        }
+        .SmallManor => g.manor(4, 2, 2, 6)
+        .Manor => g.manor(6, 3, 3, 12)
+        .GreatManor => g.manor(8, 4, 4, 20)
+    }
+}
+
+priv const GROUND: i32 = -1
+
+/// How much a joint takes before it breaks, and how freely it turns: 0 for a stiff joint, or the frequency of a spring.
+@derive(Copy)
+priv struct Hold { force: f32, torque: f32, turn: f32 = 0.0 }
+
+priv const FRAME: Hold = Hold { force: 60000.0, torque: 12000.0 }
+/// Holds just as hard, but can turn a little: walls sink more than posts do, and would bend a stiff floor until it broke.
+priv const PIN: Hold = Hold { force: 60000.0, torque: 12000.0, turn: 2.0 }
+/// Holds a board at both ends, but not one that sticks out: long boards levering on one beam shake it apart.
+priv const NAIL: Hold = Hold { force: 9000.0, torque: 400.0, turn: 2.0 }
+/// Beams carry the walls above, up to three storeys of them.
+priv const BEAM: Hold = Hold { force: 150000.0, torque: 30000.0 }
+priv const MORTAR: Hold = Hold { force: 90000.0, torque: 9000.0 }
+priv const PUTTY: Hold = Hold { force: 3000.0, torque: 600.0 }
+
+priv fn weld(a: i32, b: i32, at: Vec3, hold: Hold) needs { Phys } { Phys.weld(a, b, at.x, at.y, at.z, hold.force, hold.torque, hold.turn) }
+priv fn join(a: i32, b: i32, at: Vec3) needs { Phys } { weld(a, b, at, FRAME) }
+priv fn pin(a: i32, b: i32, at: Vec3) needs { Phys } { weld(a, b, at, PIN) }
+priv fn nail(a: i32, b: i32, at: Vec3) needs { Phys } { weld(a, b, at, NAIL) }
+
+/// A post in two halves, so it can snap in the middle. Answers the upper half.
+priv fn Game.post(mut g: Game, x: f32, z: f32, h: f32, r: f32) -> i32 needs { Phys } {
+    let low = g.add_part(v3(x, h * 0.25, z), v3(r, h * 0.25, r), .Timber)
+    let high = g.add_part(v3(x, h * 0.75, z), v3(r, h * 0.25, r), .Timber)
+    join(GROUND, low, v3(x, 0.0, z))
+    join(low, high, v3(x, h * 0.5, z))
+    high
+}
+
+/// A 4.5 m square tower. Each row turns the corner the other way, so the blocks interlock.
+priv fn Game.tower(mut g: Game, x: f32, z: f32, rows: u32) needs { Phys } {
+    let along_x = v3(0.5, 0.25, 0.25)
+    let along_z = v3(0.25, 0.25, 0.5)
+    for r in 0..rows {
+        let y: f32 = 0.25 + r.to_f32() * 0.5
+        let shift: f32 = if r % 2 == 1 { 0.5 } else { 0.0 }
+        for i in 0..4 {
+            let a: f32 = -1.75 + i.to_f32() + shift
+            g.add_part(v3(x + a, y, z - 2.0), along_x, .Stone)
+            g.add_part(v3(x + 2.0, y, z + a), along_z, .Stone)
+            g.add_part(v3(x - a, y, z + 2.0), along_x, .Stone)
+            g.add_part(v3(x - 2.0, y, z - a), along_z, .Stone)
+        }
+    }
+}
+
+/// A timber trestle bridge along x: 4 m spans, 5 m high, with an 800 kg cart in the middle.
+priv fn Game.bridge(mut g: Game, x: f32, z: f32, spans: u32) needs { Phys } {
+    let h: f32 = 5.0
+    let r: f32 = 0.15
+    let x0: f32 = x - spans.to_f32() * 2.0
+    let last: [i32; 2] = [GROUND, GROUND]
+    for i in 0..(spans + 1) {
+        let px: f32 = x0 + i.to_f32() * 4.0
+        let tops: [i32; 2] = [g.post(px, z - 1.0, h, r), g.post(px, z + 1.0, h, r)]
+        let brace = g.add_part(v3(px, 3.1, z), v3(0.09, r, 1.0 - r), .Timber)
+        join(brace, tops[0], v3(px, 3.1, z - 1.0 + r))
+        join(brace, tops[1], v3(px, 3.1, z + 1.0 - r))
+        for k in 0..2 {
+            let bz: f32 = if k == 0 { z - 1.0 } else { z + 1.0 }
+            if i == spans {
+                join(last[k], tops[k], v3(px, h, bz))
+                continue
+            }
+            let near = g.add_part(v3(px + 1.0, h + r, bz), v3(1.0, r, r), .Timber)
+            join(tops[k], near, v3(px, h, bz))
+            if i > 0 { join(last[k], near, v3(px, h + r, bz)) }
+            let far = g.add_part(v3(px + 3.0, h + r, bz), v3(1.0, r, r), .Timber)
+            join(near, far, v3(px + 2.0, h + r, bz))
+            last[k] = far
+        }
+    }
+    for i in 0..(spans * 8) {
+        g.add_part(v3(x0 + 0.25 + i.to_f32() * 0.5, h + 2.0 * r + 0.05, z), v3(0.24, 0.05, 1.2), .Timber)
+    }
+    let _ = g.add_part(v3(x, h + 2.0 * r + 0.6, z), v3(1.0, 0.5, 0.6), .Cart)
+}
+
+/// A one-storey timber cottage, 5 m by 4 m, with boarded walls and a pitched roof.
+priv fn Game.cottage(mut g: Game, x: f32, z: f32) needs { Phys } {
+    let h: f32 = 2.6
+    let r: f32 = 0.12
+    let eave: f32 = h + 2.0 * r
+    let rise: f32 = 1.4
+    let posts: [i32; 6] = [GROUND; 6]
+    let beams: [i32; 4] = [GROUND; 4]
+    let ridge: [i32; 2] = [GROUND; 2]
+    for side in 0..2 {
+        let wz: f32 = if side == 0 { z - 2.0 } else { z + 2.0 }
+        for i in 0..3 { posts[side * 3 + i] = g.post(x - 2.5 + i.to_f32() * 2.5, wz, h, r) }
+        for i in 0..2 {
+            let bx: f32 = x - 1.25 + i.to_f32() * 2.5
+            let beam = g.add_part(v3(bx, h + r, wz), v3(1.25, r, r), .Timber)
+            join(posts[side * 3 + i], beam, v3(bx - 1.25, h, wz))
+            join(posts[side * 3 + i + 1], beam, v3(bx + 1.25, h, wz))
+            beams[side * 2 + i] = beam
+            for b in 0..10 {
+                // The front wall, nearest the cannon, leaves a doorway on the left.
+                if side == 1 && i == 0 && b < 8 { continue }
+                let y: f32 = 0.13 + b.to_f32() * 0.255
+                let board = g.add_part(v3(bx, y, wz), v3(1.12, 0.12, 0.03), .Timber)
+                nail(posts[side * 3 + i], board, v3(bx - 1.12, y, wz))
+                nail(posts[side * 3 + i + 1], board, v3(bx + 1.12, y, wz))
+            }
+        }
+    }
+    for end in 0..3 {
+        let ex: f32 = x - 2.5 + end.to_f32() * 2.5
+        let tie = g.add_part(v3(ex, h + r, z), v3(r, r, 1.88), .Timber)
+        join(posts[end], tie, v3(ex, h, z - 1.88))
+        join(posts[3 + end], tie, v3(ex, h, z + 1.88))
+        let king = g.add_part(v3(ex, eave + rise * 0.5 - 0.1, z), v3(0.08, rise * 0.5 - 0.1, 0.08), .Timber)
+        join(tie, king, v3(ex, eave, z))
+        if end > 0 {
+            let beam = g.add_part(v3(ex - 1.25, eave + rise - 0.1, z), v3(1.25, 0.1, 0.1), .Timber)
+            join(king, beam, v3(ex, eave + rise - 0.2, z))
+            ridge[end - 1] = beam
+        }
+    }
+    join(ridge[0], ridge[1], v3(x, eave + rise - 0.1, z))
+    let slope = atan2(rise, 2.0)
+    let run = cos(slope) * 1.3
+    let drop = sin(slope) * 1.3
+    for i in 0..10 {
+        let bx: f32 = x - 2.25 + i.to_f32() * 0.5
+        let half: u64 = if i < 5 { 0 } else { 1 }
+        for side in 0..2 {
+            let s: f32 = if side == 0 { -1.0 } else { 1.0 }
+            let turn = Quat { x: sin(s * slope * 0.5), w: cos(slope * 0.5) }
+            let board = g.add_part(v3(bx, eave + rise + 0.09 - drop, z + s * run), v3(0.24, 0.03, 1.25), .Timber, turn)
+            nail(ridge[half], board, v3(bx, eave + rise, z))
+            nail(beams[side * 2 + half], board, v3(bx, eave, z + s * 2.0))
+        }
+    }
+}
+
+// ---------------------------------------------------------------- the manor
+
+/// Metres along the wall, and between floors.
+priv const BAY: f32 = 3.0
+/// Half a brick.
+priv const COLUMN: f32 = 0.3
+/// Half the thickness of a wall.
+priv const WALL: f32 = 0.15
+priv const BAY_COLUMNS: u64 = 10
+priv const LIMB: Hold = Hold { force: 5000.0, torque: 250.0 }
+
+/// What belongs at a column of a course.
+@derive(Copy, Eq)
+priv enum Gap { None, Opening, Lintel }
+
+/// One side of the building.
+priv struct Wall {
+    from: Vec3
+    along_x: bool
+    /// The bay with a door on the ground floor.
+    door: Option<u64> = .None
+    /// What the next course of each column stands on: a part, the ground, or nothing.
+    top: Vec<Option<i32>>
+}
+
+priv fn Wall.at(w: Wall, along: f32, y: f32) -> Vec3 {
+    if w.along_x { v3(w.from.x + along, y, w.from.z) } else { v3(w.from.x, y, w.from.z + along) }
+}
+
+priv fn Wall.size(w: Wall, along: f32, up: f32, across: f32) -> Vec3 { if w.along_x { v3(along, up, across) } else { v3(across, up, along) } }
+
+/// The beam along the top of a finished storey, which leaves no column empty.
+priv fn Wall.beam(w: Wall, column: u64) -> i32 { w.top[column] ?? GROUND }
+
+/// Windows from courses 3 to 6, a door up to course 5, and a beam over each.
+priv fn Wall.gap_at(w: Wall, column: u64, course: u64, ground_floor: bool) -> Gap {
+    let along = column % BAY_COLUMNS
+    let door = ground_floor && w.door == Option.Some(column / BAY_COLUMNS)
+    let first: u64 = if door { 0 } else { 3 }
+    let beam: u64 = if door { 6 } else { 7 }
+    if course >= first && course < beam && along >= 3 && along < 7 { return .Opening }
+    if course == beam && along >= 2 && along < 8 { .Lintel } else { .None }
+}
+
+/// Lays a part across some columns and fixes it to everything under it.
+priv fn Wall.lay(mut w: Wall, mut g: Game, first: u64, columns: u64, y: f32, up: f32, across: f32, material: Material, hold: Hold) needs { Phys } {
+    let half: f32 = columns.to_f32() * COLUMN * 0.5
+    let slot = g.add_part(w.at(first.to_f32() * COLUMN + half, y), w.size(half - 0.005, up, across), material)
+    let last: Option<i32> = .None
+    for c in first..(first + columns) {
+        let below = w.top[c]
+        if below is .Some(under) && below != last { weld(under, slot, w.at((c.to_f32() + 0.5) * COLUMN, y - up), hold) }
+        last = below
+        w.top[c] = .Some(slot)
+    }
+}
+
+/// One storey of brick with its windows and door, then a timber beam all along the top.
+priv fn Wall.raise(mut w: Wall, mut g: Game, base: f32, ground_floor: bool) needs { Phys } {
+    let count = w.top.len()
+    for course in 0..9 {
+        let y: f32 = base + (course.to_f32() + 0.5) * COLUMN
+        let c: u64 = 0
+        while c < count {
+            match w.gap_at(c, course, ground_floor) {
+                .Opening => {
+                    if course == 3 && w.gap_at(c, 0, ground_floor) == Gap.None {
+                        for pane in [c, c + 2] { w.lay(mut g, pane, 2, base + 0.9 + 0.57, 0.57, 0.03, .Glass, PUTTY) }
+                    }
+                    // Nothing rests on glass or on an open door.
+                    for k in c..(c + 4) { w.top[k] = .None }
+                    c += 4
+                }
+                .Lintel => {
+                    w.lay(mut g, c, 6, y, WALL, WALL, .Timber, BEAM)
+                    c += 6
+                }
+                .None => {
+                    // Every other course starts half a brick along.
+                    let whole = (c + course) % 2 == 0 && c + 1 < count && w.gap_at(c + 1, course, ground_floor) == Gap.None
+                    let columns: u64 = if whole { 2 } else { 1 }
+                    w.lay(mut g, c, columns, y, WALL, WALL, .Brick, MORTAR)
+                    c += columns
+                }
+            }
+        }
+    }
+    let c: u64 = 0
+    while c < count {
+        w.lay(mut g, c, std.num.min(BAY_COLUMNS, count - c), base + 2.85, WALL, WALL, .Timber, BEAM)
+        c += BAY_COLUMNS
+    }
+}
+
+/// Two courses round the roof, the upper one with gaps.
+priv fn Wall.raise_parapet(mut w: Wall, mut g: Game, roof: f32) needs { Phys } {
+    for course in 0..2 {
+        let c: u64 = 0
+        while c + 1 < w.top.len() {
+            w.lay(mut g, c, 2, roof + (course.to_f32() + 0.5) * COLUMN, WALL, WALL, .Brick, MORTAR)
+            c += if course == 0 { 2 } else { 4 }
+        }
+    }
+}
+
+/// Stiff until something hits it, then limp. Ten parts, 1.8 m tall, facing the cannon.
+priv fn Game.dummy(mut g: Game, feet: Vec3) needs { Phys } {
+    let pelvis = g.body(feet, 0.0, 0.95, v3(0.16, 0.085, 0.1))
+    let torso = g.body(feet, 0.0, 1.3, v3(0.18, 0.26, 0.11))
+    let head = g.body(feet, 0.0, 1.7, v3(0.09, 0.12, 0.1))
+    g.limb(pelvis, torso, feet, 0.0, 1.037, 0.6)
+    g.limb(torso, head, feet, 0.0, 1.57, 0.7)
+    for s in [-1.0f32, 1.0f32] {
+        let shin = g.body(feet, s * 0.09, 0.22, v3(0.06, 0.22, 0.11))
+        let thigh = g.body(feet, s * 0.09, 0.655, v3(0.065, 0.205, 0.075))
+        let arm = g.body(feet, s * 0.245, 1.4, v3(0.05, 0.155, 0.055))
+        let forearm = g.body(feet, s * 0.245, 1.08, v3(0.045, 0.155, 0.05))
+        g.limb(thigh, shin, feet, s * 0.09, 0.445, 1.6)
+        g.limb(pelvis, thigh, feet, s * 0.09, 0.865, 1.4)
+        g.limb(torso, arm, feet, s * 0.21, 1.5, 2.0)
+        g.limb(arm, forearm, feet, s * 0.245, 1.24, 1.8)
+    }
+    g.dummies.push(Dummy { head: head.to_u64() })
+}
+
+priv fn Game.body(mut g: Game, feet: Vec3, x: f32, y: f32, half: Vec3) -> i32 needs { Phys } { g.add_part(feet.plus(v3(x, y, 0.0)), half, .Dummy) }
+
+priv fn Game.limb(g: Game, a: i32, b: i32, feet: Vec3, x: f32, y: f32, bend: f32) needs { Phys } {
+    let at = feet.plus(v3(x, y, 0.0))
+    Phys.limb(a, b, at.x, at.y, at.z, LIMB.force, LIMB.torque, bend, g.dummies.len().to_i32())
+}
+
+/// Brick walls with glass windows, floors of boards on girders and posts, and a flat roof with a parapet.
+/// The front stays at z = 2, however deep the building is.
+priv fn Game.manor(mut g: Game, wide: u64, deep: u64, storeys: u64, dummies: u64) needs { Phys } {
+    let w: f32 = wide.to_f32() * BAY * 0.5
+    let d: f32 = deep.to_f32() * BAY * 0.5
+    let z: f32 = 2.0 - d
+    let inside_x: f32 = w - 2.0 * WALL
+    let inside_z: f32 = d - 2.0 * WALL
+    let long: u64 = wide * BAY_COLUMNS
+    let short: u64 = deep * BAY_COLUMNS - 2
+    let back = Wall { from: v3(-w, 0.0, z - d + WALL), along_x: true, top: Vec.filled(long, .Some(GROUND)) }
+    let front = Wall { from: v3(-w, 0.0, z + d - WALL), along_x: true, door: .Some(wide / 2), top: Vec.filled(long, .Some(GROUND)) }
+    let left = Wall { from: v3(-w + WALL, 0.0, z - inside_z), along_x: false, top: Vec.filled(short, .Some(GROUND)) }
+    let right = Wall { from: v3(w - WALL, 0.0, z - inside_z), along_x: false, top: Vec.filled(short, .Some(GROUND)) }
+    // The girders of the floor below, by row then bay. An upper post stands on the one to its right.
+    let girders: Vec<i32> = Vec.filled(wide * (deep - 1), GROUND)
+
+    for storey in 0..storeys {
+        let base: f32 = storey.to_f32() * BAY
+        let beam: f32 = base + 2.85
+        let floor: f32 = base + BAY
+        back.raise(mut g, base, storey == 0)
+        front.raise(mut g, base, storey == 0)
+        left.raise(mut g, base, storey == 0)
+        right.raise(mut g, base, storey == 0)
+        pin(back.beam(0), left.beam(0), v3(-w + WALL, beam, z - inside_z))
+        pin(front.beam(0), left.beam(short - 1), v3(-w + WALL, beam, z + inside_z))
+        pin(back.beam(long - 1), right.beam(0), v3(w - WALL, beam, z - inside_z))
+        pin(front.beam(long - 1), right.beam(short - 1), v3(w - WALL, beam, z + inside_z))
+        for row in 1..deep {
+            let gz: f32 = z - d + row.to_f32() * BAY
+            let column = row * BAY_COLUMNS - 1
+            let before = GROUND
+            for bay in 0..wide {
+                let x0 = std.f32.max(-w + bay.to_f32() * BAY, -inside_x)
+                let x1 = std.f32.min(-w + (bay + 1).to_f32() * BAY, inside_x)
+                let girder = g.add_part(v3((x0 + x1) * 0.5, beam, gz), v3((x1 - x0) * 0.5 - 0.005, 0.15, 0.12), .Timber)
+                let below = (row - 1) * wide + bay
+                if bay == 0 {
+                    pin(left.beam(column), girder, v3(x0, beam, gz))
+                } else {
+                    // Upper posts stand on the floorboards, which are 8 cm thick.
+                    let foot: f32 = if storey == 0 { 0.0 } else { base + 0.08 }
+                    let half: f32 = (base + 2.7 - foot) * 0.5
+                    let post = g.add_part(v3(x0, foot + half, gz), v3(0.12, half, 0.12), .Timber)
+                    pin(girders[below], post, v3(x0, base, gz))
+                    pin(post, before, v3(x0, base + 2.7, gz))
+                    pin(post, girder, v3(x0, base + 2.7, gz))
+                }
+                if bay == wide - 1 { pin(right.beam(column), girder, v3(x1, beam, gz)) }
+                girders[below] = girder
+                before = girder
+            }
+        }
+        for row in 0..deep {
+            let z0: f32 = if row == 0 { z - inside_z } else { z - d + row.to_f32() * BAY }
+            let z1: f32 = if row == deep - 1 { z + inside_z } else { z - d + (row + 1).to_f32() * BAY }
+            // Each board is held to the next, and the end ones to the walls. Otherwise they slide past each other and the
+            // middle of a long wall leans out.
+            let middle: f32 = (z0 + z1) * 0.5
+            let side_column = ((middle - z + inside_z) / COLUMN).to_u64()
+            let last = left.beam(side_column)
+            for i in 0..(inside_x * 4.0).to_u64() {
+                let x: f32 = -inside_x + (i.to_f32() + 0.5) * 0.5
+                let bay = std.num.min(((x + w) / BAY).to_u64(), wide - 1)
+                let column = ((x + w) / COLUMN).to_u64()
+                let board = g.add_part(v3(x, floor + 0.04, middle), v3(0.24, 0.04, (z1 - z0) * 0.5 - 0.005), .Timber)
+                nail(if row == 0 { back.beam(column) } else { girders[(row - 1) * wide + bay] }, board, v3(x, floor, z0))
+                nail(if row == deep - 1 { front.beam(column) } else { girders[row * wide + bay] }, board, v3(x, floor, z1))
+                nail(last, board, v3(x - 0.25, floor, middle))
+                last = board
+            }
+            nail(right.beam(side_column), last, v3(inside_x, floor, middle))
+        }
+    }
+
+    let roof: f32 = storeys.to_f32() * BAY
+    back.raise_parapet(mut g, roof)
+    front.raise_parapet(mut g, roof)
+    left.raise_parapet(mut g, roof)
+    right.raise_parapet(mut g, roof)
+
+    // Some on guard between the raised bricks along the front, some on the ground, some at the windows upstairs.
+    for i in 0..dummies {
+        let place = i / 3 * 2
+        let along = place % wide + place / wide % 2
+        let bay: f32 = -w + (along.to_f32() + 0.5) * BAY
+        g.dummy(match i % 3 {
+            0 => v3(-w + ((along * BAY_COLUMNS + 4) / 4 * 4 + 3).to_f32() * COLUMN, roof + COLUMN, front.from.z)
+            1 => v3(bay + 0.6, 0.0, 3.2 + (i % 2).to_f32())
+            _ => v3(bay, BAY + 0.08, z + inside_z - 0.6)
+        })
+    }
+}

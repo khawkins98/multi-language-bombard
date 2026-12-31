@@ -2,7 +2,7 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="description" content="One small cannon game, written three times: in Blood, C++ and Rust. Switch while you play and compare them.">
+<meta name="description" content="One small cannon game in Blood, C++ and Rust. Swap the game, the physics or the graphics while you play, and see what changes.">
 <link rel="icon" href="data:,">
 <title>Bombard in Blood, C++ and Rust</title>
 <link rel="stylesheet" href="style.css">
@@ -10,38 +10,35 @@
 <div id="ring" hidden></div>
 
 <header>
-  <div id="languages" role="group" aria-label="Language running the game">
-    <button data-language="blood">Blood</button>
-    <button data-language="cpp">C++</button>
-    <button data-language="rust">Rust</button>
-  </div>
+  <div id="parts"></div>
   <div class="row">
-    <dl id="live" aria-label="Live timings"></dl>
+    <p id="live" aria-label="Live figures"></p>
     <button id="open">Compare</button>
   </div>
+  <p id="scale" hidden>No load <span></span> Breaking</p>
 </header>
 
 <p id="message" role="status" hidden></p>
 
 <footer>
-  <div class="tools">
-    <div class="row">
-      <label class="field"><span class="hidden">Level</span><select id="level"></select></label>
-      <button id="restart">Restart</button>
-    </div>
-    <div id="shots" role="group" aria-label="What to fire"></div>
-    <div class="row">
-      <label class="tick"><input type="checkbox" id="endless"> Endless</label>
-      <label class="tick"><input type="checkbox" id="sound" checked> Sound</label>
-    </div>
+  <div class="row wide">
+    <label class="field"><span class="hidden">Level</span><select id="level"></select></label>
+    <button id="restart">Restart</button>
+    <button id="again">Replay</button>
   </div>
+  <div id="shots" role="group" aria-label="What to fire"></div>
   <button id="fire">Fire</button>
+  <div class="row wide ticks">
+    <label class="tick"><input type="checkbox" id="stress"> Stress</label>
+    <label class="tick"><input type="checkbox" id="endless"> Endless</label>
+    <label class="tick"><input type="checkbox" id="sound" checked> Sound</label>
+  </div>
 </footer>
 
 <dialog id="compare" aria-labelledby="compare-title">
   <h1 id="compare-title">The same game, three times</h1>
-  <p>Each version has its own code for the levels, aiming, damage, scoring, sound choices and camera. The physics
-    and the graphics are shared, so they cost the same. Given the same shots, all three produce the same numbers to the last bit.</p>
+  <p>Each version has its own code for the levels, aiming, damage, scoring, sound choices and camera. Given the same
+    shots on the same physics, all three produce the same numbers to the last bit.</p>
   <div class="scroll"><table>
     <thead><tr><td></td><th scope="col">Blood</th><th scope="col">C++</th><th scope="col">Rust</th></tr></thead>
     <tbody id="results"></tbody>

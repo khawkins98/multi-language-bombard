@@ -1,0 +1,71 @@
+/// The functions the page calls. The contract is in ../../CONTRACT.md.
+namespace bombard
+
+priv struct App { game: Game = Game {}, drawing: DrawingList = DrawingList {} }
+
+@export("game_new")
+pub fn game_new() -> u64 { std.hot.box_new(App {}) }
+
+@export("game_start")
+pub fn game_start(h: u64, level: i32, free_play: i32) needs { Phys } {
+    std.hot.with_box_mut<App, ()>(h) { mut a => a.game.start(Level.from_index(level), free_play != 0) }
+}
+
+@export("game_rules")
+pub fn game_rules(h: u64) needs { Phys, Speaker } {
+    std.hot.with_box_mut<App, ()>(h) { mut a => a.game.tick() }
+}
+
+@export("game_draw")
+pub fn game_draw(h: u64, stress: i32) needs { Phys, Gfx } {
+    std.hot.with_box_mut<App, ()>(h) { mut a => a.drawing.draw(a.game, stress != 0) }
+}
+
+@export("game_turn")
+pub fn game_turn(h: u64, dx: f32, dy: f32) needs { Phys } {
+    std.hot.with_box_mut<App, ()>(h) { mut a => a.game.turn(dx, dy) }
+}
+
+@export("game_aim_at")
+pub fn game_aim_at(h: u64, x: f32, y: f32, z: f32) needs { Phys } {
+    std.hot.with_box_mut<App, ()>(h) { mut a => a.game.aim_at(v3(x, y, z)) }
+}
+
+@export("game_pick")
+pub fn game_pick(h: u64, shot: i32) needs { Phys } {
+    std.hot.with_box_mut<App, ()>(h) { mut a => a.game.pick(ShotKind.from_index(shot)) }
+}
+
+@export("game_fire")
+pub fn game_fire(h: u64) -> i32 needs { Phys, Speaker } {
+    std.hot.with_box_mut<App, i32>(h) { mut a => if a.game.fire() { 1 } else { 0 } }
+}
+
+@export("game_read")
+pub fn game_read(h: u64, what: i32) -> f32 needs { Phys } {
+    std.hot.with_box<App, f32>(h) { a => a.read(what) }
+}
+
+priv fn App.read(a: App, what: i32) -> f32 needs { Phys } {
+    let g = a.game
+    match what {
+        0 => match g.phase { .Settling(_) => 0.0, .Playing => 1.0, .Ending(_) => 2.0, .Finished => 3.0 }
+        1 => g.score
+        2 => g.stars().to_f32()
+        3 => g.shots_left.to_f32()
+        4 => g.bombs_left.to_f32()
+        5 => g.reload.to_f32()
+        6 => g.live_parts().to_f32()
+        7 => Phys.awake().to_f32()
+        8 => Phys.broken().to_f32()
+        9 => g.cracked.to_f32()
+        10 => g.ring.x
+        11 => g.ring.y
+        12 => g.ring.z
+        13 => g.dummies.len().to_f32()
+        14 => g.dummies_down().to_f32()
+        _ => 0.0
+    }
+}
+
+pub fn main() {}

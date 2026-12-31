@@ -1,19 +1,18 @@
 // Counts the code in each implementation. Usage: node tools/measure.mjs
 //
 // Lines leave out blanks and comments. Words are names, keywords, numbers and strings, so they do not depend on how
-// the code is laid out. "Game" is the part every version writes for itself; "glue" is what the language needs to
-// talk to the physics and to the page. Build settings are left out. C++ includes physics/phys.h as it stands, where
-// Blood and Rust have to declare the same functions again.
+// the code is laid out. "Glue" is what the language needs to talk to the other parts and to the page. Build settings
+// are left out.
 import { readFile } from "node:fs/promises";
 
 const FILES = {
-    blood: { game: ["math", "levels", "rules", "sound", "draw"], glue: ["phys", "page", "main"], path: (f) => `blood/${f}.blood` },
+    blood: { game: ["math", "game/levels", "game/rules", "game/sound", "game/draw"], glue: ["game/phys", "game/page", "game/main"], path: (f) => `blood/${f}.blood` },
     cpp: {
-        game: ["math.hpp", "game.hpp", "levels.cpp", "rules.cpp", "sound.cpp", "draw.hpp", "draw.cpp"],
-        glue: ["phys.hpp", "page.hpp", "exports.cpp"],
+        game: ["math.hpp", "game/game.hpp", "game/levels.cpp", "game/rules.cpp", "game/sound.cpp", "game/draw.hpp", "game/draw.cpp"],
+        glue: ["game/phys.hpp", "game/page.hpp", "game/exports.cpp"],
         path: (f) => `cpp/${f}`,
     },
-    rust: { game: ["math", "levels", "rules", "sound", "draw"], glue: ["phys", "page", "lib", "alloc"], path: (f) => `rust/src/${f}.rs` },
+    rust: { game: ["math/src/lib", "game/src/levels", "game/src/rules", "game/src/sound", "game/src/draw"], glue: ["game/src/phys", "game/src/page", "game/src/lib"], path: (f) => `rust/${f}.rs` },
 };
 const count = async (files) => {
     let lines = 0, words = 0;

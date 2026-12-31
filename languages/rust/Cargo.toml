@@ -1,11 +1,14 @@
-[package]
-name = "bombard"
+[workspace]
+resolver = "3"
+members = ["math", "game"]
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
 publish = false
 
-[lib]
-crate-type = ["cdylib"]
+[workspace.dependencies]
+math = { path = "math" }
 
 [profile.release]
 opt-level = 3
