@@ -2,7 +2,7 @@
 
 use crate::page::{self, Camera, Look, Shape, Thing};
 use crate::phys;
-use crate::rules::{EYE, Game, Material};
+use crate::rules::{Game, Material};
 use math::{Quat, cos, sin, v3};
 
 /// The camera looks at where a shot is after this much flat distance.
@@ -11,7 +11,7 @@ const LOOK_RANGE: f32 = 23.5;
 #[derive(Default)]
 pub struct DrawingList {
     things: Vec<Thing>,
-    stress: Vec<f32>,
+    stress: Vec<[f32; 6]>,
 }
 
 impl DrawingList {
@@ -42,7 +42,7 @@ impl DrawingList {
         self.things.push(Thing::new(v3(0.0, -1.0, 0.0), Quat::default(), v3(150.0, 1.0, 150.0), 0.66, Shape::Box, Look::Ground));
         self.put_cannon(game);
         self.stress.clear();
-        self.stress.resize(game.parts.len(), page::NO_STRESS);
+        self.stress.resize(game.parts.len(), [page::NO_STRESS; 6]);
         if show_stress {
             phys::stress(&mut self.stress);
         }
@@ -51,7 +51,11 @@ impl DrawingList {
             let shape = if matches!(part.material, Material::Shot(_)) { Shape::Ball } else { Shape::Box };
             Thing::new(pose.at, pose.turn, part.half, part.shade, shape, part.look).stressed(stress)
         }));
-        let eye = v3(EYE.x, EYE.y + game.kick * 0.04, EYE.z + game.kick * 0.12);
+        let eye = v3(
+            game.eye.x - sin(game.yaw) * (game.kick * 0.12),
+            game.eye.y + game.kick * 0.04,
+            game.eye.z + cos(game.yaw) * (game.kick * 0.12),
+        );
         let target = game.flight(LOOK_RANGE / (game.picked.spec().speed * cos(game.pitch)));
         page::frame(&self.things, &Camera { eye, direction: (target - eye).unit() });
     }

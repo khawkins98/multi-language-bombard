@@ -1,23 +1,23 @@
 //! Moves the awake parts by one step. Every joint and contact is a spring that is stiff but heavily damped, solved one
-//! after another, four times a step.
+//! after another, six times a step.
 
 use crate::matrix::{Sym3, abs_v, at_arm, inverse, least, length, most, mul_quat, reversed, unit_quat};
 use crate::world::{
-    ContactRow, JointRow, Manifold, Mass, Meeting, Motion, PER_SUB, PointRow, Row, STEP, SUB, SUBSTEPS, Shift, Softness, Touch, World,
+    Body, ContactRow, JointRow, Manifold, Mass, Meeting, Motion, PER_SUB, PointRow, Row, STEP, SUB, SUBSTEPS, Shift, Softness, Touch, World,
 };
 use math::{Quat, Vec3, v3};
 
 const GRAVITY: f32 = 10.0;
 const MOST_SPIN: f32 = 47.0;
-const PUSH_OUT: f32 = 3.0;
+const PUSH_OUT: f32 = 4.5;
 const BOUNCE_SPEED: f32 = 1.0;
 const SAME_PLACE: f32 = 0.0025;
 const ROLLING: f32 = 0.05;
 /// The share of its speed a part loses in a second, roughly.
 const DRAG: f32 = 0.05;
-const SPIN_DRAG: f32 = 0.6;
+const SPIN_DRAG: f32 = 1.0;
 /// Metres a second. Slower parts count as still.
-const STILL_SPEED: f32 = 0.05;
+const STILL_SPEED: f32 = 0.06;
 const LIMP_FORCE: f32 = 8.0;
 
 fn softness(hertz: f32, damping: f32) -> Softness {
@@ -55,6 +55,49 @@ fn two_motions(motion: &mut [Motion], a: usize, b: usize) -> (&mut Motion, &mut 
         let (left, right) = motion.split_at_mut(a);
         (&mut right[0], &mut left[b])
     }
+}
+
+fn deposit_face_load(p: &mut Body, out_world: Vec3, lp: Vec3, force: f32) {
+    let out = p.axes.to_local(out_world);
+    if out.x < 0.0 {
+        p.face_load[0] += force * (-out.x);
+    } else {
+        p.face_load[3] += force * out.x;
+    }
+    if out.y < 0.0 {
+        p.face_load[1] += force * (-out.y);
+    } else {
+        p.face_load[4] += force * out.y;
+    }
+    if out.z < 0.0 {
+        p.face_load[2] += force * (-out.z);
+    } else {
+        p.face_load[5] += force * out.z;
+    }
+    let (half_val, lp_val) = if p.half.x >= p.half.y && p.half.x >= p.half.z {
+        (p.half.x, lp.x)
+    } else if p.half.y >= p.half.z {
+        (p.half.y, lp.y)
+    } else {
+        (p.half.z, lp.z)
+    };
+    if force > p.peak_force {
+        p.peak_force = force;
+        p.peak_along = (lp_val / most(half_val, 1e-4)).clamp(-0.6, 0.6);
+    }
+}
+
+fn deposit_face_strain(p: &mut Body, at: Vec3, part: f32) {
+    let ux = (at.x / most(p.half.x, 1e-4)).clamp(-1.0, 1.0);
+    let uy = (at.y / most(p.half.y, 1e-4)).clamp(-1.0, 1.0);
+    let uz = (at.z / most(p.half.z, 1e-4)).clamp(-1.0, 1.0);
+    p.face_strain[0] = most(p.face_strain[0], part * most(-ux, 0.0));
+    p.face_strain[1] = most(p.face_strain[1], part * most(-uy, 0.0));
+    p.face_strain[2] = most(p.face_strain[2], part * most(-uz, 0.0));
+    p.face_strain[3] = most(p.face_strain[3], part * most(ux, 0.0));
+    p.face_strain[4] = most(p.face_strain[4], part * most(uy, 0.0));
+    p.face_strain[5] = most(p.face_strain[5], part * most(uz, 0.0));
+    p.strain = most(p.strain, part);
 }
 
 impl World {
@@ -113,7 +156,7 @@ impl World {
     }
 
     fn prepare_joints(&mut self) {
-        let (strong, weak, limp) = (softness(50.0, 5.0), softness(20.0, 5.0), softness(1.0, 1.0));
+        let (strong, weak, limp) = (softness(75.0, 4.0), softness(35.0, 4.0), softness(1.0, 1.0));
         self.rows.clear();
         for (i, j) in self.joints.iter().enumerate() {
             if !self.bodies[j.b].awake {
@@ -263,7 +306,7 @@ impl World {
     }
 
     fn solve_contacts(&mut self, biased: bool) {
-        let contact = softness(30.0, 10.0);
+        let contact = softness(60.0, 5.0);
         for c in &mut self.contacts {
             let (sa, sb) = (self.shift[c.a], self.shift[c.b]);
             let (a, b) = two_motions(&mut self.motion, c.a, c.b);
@@ -327,8 +370,13 @@ impl World {
 
     pub fn finish(&mut self) {
         for &i in &self.awake_list {
-            self.bodies[i].load = 0.0;
-            self.bodies[i].strain = 0.0;
+            let b = &mut self.bodies[i];
+            b.load = 0.0;
+            b.strain = 0.0;
+            b.face_load = [0.0; 6];
+            b.face_strain = [0.0; 6];
+            b.peak_force = 0.0;
+            b.peak_along = 0.0;
         }
         self.touches.clear();
         for c in &self.contacts {
@@ -343,6 +391,8 @@ impl World {
                 twist: c.twist,
             };
             let (mut pressed, mut fastest) = (0.0, 0.0);
+            let share = 1.0 / c.count as f32;
+            let mut mid_b = Vec3::default();
             let mut hardest = c.first;
             for i in 0..c.count {
                 let k = c.first + i;
@@ -350,18 +400,26 @@ impl World {
                 t.place[i] = c.place[i];
                 t.push[i] = p.row.impulse;
                 pressed += p.total;
+                mid_b = mid_b + c.place[i] * share;
                 if p.total > 0.0 && p.speed < fastest {
                     fastest = p.speed;
                     hardest = k;
                 }
             }
             self.touches.push(t);
+            let force = pressed * (1.0 / STEP);
+            let (b_at, b_axes) = (self.bodies[c.b].at, self.bodies[c.b].axes);
+            let mid_w = b_at + b_axes.mul_vec(mid_b);
             if fastest < -BOUNCE_SPEED {
-                let b = &self.bodies[c.b];
-                self.meetings.push(Meeting { place: b.at + b.axes.mul_vec(c.place[hardest - c.first]), speed: -fastest, a: c.a, b: c.b });
+                self.meetings.push(Meeting { place: b_at + b_axes.mul_vec(c.place[hardest - c.first]), speed: -fastest, a: c.a, b: c.b });
             }
             self.bodies[c.a].load += pressed * (0.5 / STEP);
             self.bodies[c.b].load += pressed * (0.5 / STEP);
+            if c.a > 0 {
+                let lp_a = self.bodies[c.a].axes.to_local(mid_w - self.bodies[c.a].at);
+                deposit_face_load(&mut self.bodies[c.a], c.normal, lp_a, force);
+            }
+            deposit_face_load(&mut self.bodies[c.b], -c.normal, mid_b, force);
             for idx in [c.a, c.b] {
                 if !self.bodies[idx].ball {
                     continue;
@@ -398,7 +456,14 @@ impl World {
             j.push = r.push;
             j.twist = r.twist;
             j.stop = r.stop;
-            let pull = length(r.push) * PER_SUB / if j.limp { j.force * LIMP_FORCE } else { j.force };
+            let f = r.push * PER_SUB;
+            let n = self.bodies[j.b].axes.mul_vec(j.normal_b);
+            let f_n = f.dot(n);
+            let compression = most(f_n, 0.0);
+            let tension = most(-f_n, 0.0);
+            let shear = length(f - n * f_n);
+            let force_limit = if j.limp { j.force * LIMP_FORCE } else { j.force };
+            let pull = most(most(tension / force_limit, shear / (force_limit * 0.85)), compression / (force_limit * 1.25));
             let bend = if j.limp { 0.0 } else { length(r.twist) * PER_SUB / j.torque };
             let mut part = most(pull, bend);
             if self.held {
@@ -416,8 +481,10 @@ impl World {
                     continue;
                 }
             }
-            self.bodies[j.a].strain = most(self.bodies[j.a].strain, part);
-            self.bodies[j.b].strain = most(self.bodies[j.b].strain, part);
+            if j.a > 0 {
+                deposit_face_strain(&mut self.bodies[j.a], j.at_a, part);
+            }
+            deposit_face_strain(&mut self.bodies[j.b], j.at_b, part);
         }
         if lost {
             self.joints.retain(|j| j.force != 0.0);

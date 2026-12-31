@@ -56,6 +56,11 @@ extern "C" fn game_turn(h: u64, dx: f32, dy: f32) {
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn game_move(h: u64, forward: f32, right: f32) {
+    with(h, |app| app.game.move_by(forward, right));
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn game_aim_at(h: u64, x: f32, y: f32, z: f32) {
     with(h, |app| app.game.aim_at(v3(x, y, z)));
 }
@@ -93,6 +98,11 @@ extern "C" fn game_read(h: u64, what: i32) -> f32 {
         12 => game.ring.z,
         13 => game.dummies.len() as f32,
         14 => game.dummies_down() as f32,
+        15 => game.eye.x,
+        16 => game.eye.y,
+        17 => game.eye.z,
+        18 => game.yaw,
+        19 => game.pitch,
         _ => 0.0,
     })
 }

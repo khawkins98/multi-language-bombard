@@ -5,7 +5,7 @@ use crate::shapes::{collide, collide_ground, meet};
 use math::{Quat, Vec3, sin, v3};
 
 pub const STEP: f32 = 1.0 / 60.0;
-pub const SUBSTEPS: usize = 4;
+pub const SUBSTEPS: usize = 6;
 pub const SUB: f32 = STEP / SUBSTEPS as f32;
 pub const PER_SUB: f32 = 1.0 / SUB;
 pub const MARGIN: f32 = 0.008;
@@ -39,6 +39,10 @@ pub struct Body {
     pub island: usize,
     pub load: f32,
     pub strain: f32,
+    pub face_load: [f32; 6],
+    pub face_strain: [f32; 6],
+    pub peak_force: f32,
+    pub peak_along: f32,
     pub axes: Axes,
     pub low: Vec3,
     pub high: Vec3,
@@ -101,6 +105,7 @@ pub struct Joint {
     pub b: usize,
     pub at_a: Vec3,
     pub at_b: Vec3,
+    pub normal_b: Vec3,
     pub rest: Quat,
     pub force: f32,
     pub torque: f32,
@@ -339,11 +344,23 @@ impl World {
             panic!();
         }
         let (p, q) = (self.bodies[a], self.bodies[b]);
+        let at_b = q.axes.to_local(at - q.at);
+        let ux = at_b.x.abs() / most(q.half.x, 1e-4);
+        let uy = at_b.y.abs() / most(q.half.y, 1e-4);
+        let uz = at_b.z.abs() / most(q.half.z, 1e-4);
+        let normal_b = if uy >= ux && uy >= uz {
+            v3(0.0, if at_b.y < 0.0 { 1.0 } else { -1.0 }, 0.0)
+        } else if ux >= uz {
+            v3(if at_b.x < 0.0 { 1.0 } else { -1.0 }, 0.0, 0.0)
+        } else {
+            v3(0.0, 0.0, if at_b.z < 0.0 { 1.0 } else { -1.0 })
+        };
         self.joints.push(Joint {
             a,
             b,
             at_a: p.axes.to_local(at - p.at),
-            at_b: q.axes.to_local(at - q.at),
+            at_b,
+            normal_b,
             rest: mul_quat(reversed(p.turn), q.turn),
             force,
             torque,

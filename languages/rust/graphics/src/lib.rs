@@ -8,7 +8,8 @@ use std::cell::RefCell;
 use std::f32::consts::{PI, TAU};
 
 const SHADOW_SIZE: i32 = 2048;
-const THING: usize = 14;
+const THING: usize = 19;
+const INST: usize = 20;
 const CUBE_CORNERS: i32 = 36;
 const RINGS: usize = 12;
 const SIDES: usize = 18;
@@ -27,8 +28,6 @@ const TINTS: [[f32; 3]; 9] = [
     [1.0, 1.0, 1.0],
     [0.8, 0.9, 1.1],
 ];
-
-const HEAT: [[f32; 3]; 5] = [[0.16, 0.28, 0.62], [0.45, 0.68, 0.82], [0.98, 0.9, 0.6], [0.96, 0.55, 0.25], [0.78, 0.1, 0.12]];
 
 type Mat4 = [f32; 16];
 
@@ -203,7 +202,7 @@ impl Graphics {
             gl_enable_vertex_attrib_array(slot);
             gl_vertex_attrib_pointer(slot, 3, FLOAT, false, 24, offset);
         }
-        for slot in 2..=5 {
+        for slot in 2..=7 {
             gl_enable_vertex_attrib_array(slot);
             gl_vertex_attrib_divisor(slot, 1);
         }
@@ -232,12 +231,14 @@ impl Graphics {
         if n == 0 {
             return;
         }
-        let stride = (THING * 4) as i32;
+        let stride = (INST * 4) as i32;
         let start = from * stride;
         gl_vertex_attrib_pointer(2, 3, FLOAT, false, stride, start);
         gl_vertex_attrib_pointer(3, 4, FLOAT, false, stride, start + 12);
         gl_vertex_attrib_pointer(4, 3, FLOAT, false, stride, start + 28);
         gl_vertex_attrib_pointer(5, 4, FLOAT, false, stride, start + 40);
+        gl_vertex_attrib_pointer(6, 3, FLOAT, false, stride, start + 56);
+        gl_vertex_attrib_pointer(7, 3, FLOAT, false, stride, start + 68);
         gl_draw_arrays_instanced(TRIANGLES, first, count, n);
     }
 
@@ -245,13 +246,7 @@ impl Graphics {
         self.list[to..to + 10].copy_from_slice(&self.input[from..from + 10]);
         let shade = self.input[from + 10];
         let kind = self.input[from + 12] as i32;
-        let stress = self.input[from + 13];
-        let colour = if stress >= 0.0 {
-            let t = stress.min(1.0).sqrt() * 4.0;
-            let k = (t as usize).min(3);
-            let f = t - k as f32;
-            [0, 1, 2].map(|c| HEAT[k][c] + (HEAT[k + 1][c] - HEAT[k][c]) * f)
-        } else if kind == LOOK_SHOT {
+        let colour = if kind == LOOK_SHOT {
             paint.map(|v| shade * 0.15 + v * 0.85)
         } else {
             let tint = TINTS[if (0..9).contains(&kind) { kind as usize } else { 0 }];
@@ -259,6 +254,7 @@ impl Graphics {
         };
         self.list[to + 10..to + 13].copy_from_slice(&colour);
         self.list[to + 13] = if kind == LOOK_GLASS { GLASS_ALPHA } else { 1.0 };
+        self.list[to + 14..to + 20].copy_from_slice(&self.input[from + 13..from + 19]);
     }
 
     fn frame(&mut self, count: usize, width: i32, height: i32) {
@@ -301,21 +297,21 @@ impl Graphics {
         self.glass.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
 
         let total: usize = self.groups.iter().map(Vec::len).sum::<usize>() + self.glass.len();
-        if self.list.len() < total * THING {
-            self.list.resize(total * THING * 2, 0.0);
+        if self.list.len() < total * INST {
+            self.list.resize(total * INST * 2, 0.0);
         }
         let mut to = 0;
         for group in 0..4 {
             let len = self.groups[group].len();
             for j in 0..len {
                 let i = self.groups[group][j];
-                self.put(to * THING, 12 + i * THING, paint);
+                self.put(to * INST, 12 + i * THING, paint);
                 to += 1;
             }
         }
         for j in 0..self.glass.len() {
             let i = self.glass[j].0;
-            self.put(to * THING, 12 + i * THING, paint);
+            self.put(to * INST, 12 + i * THING, paint);
             to += 1;
         }
 
@@ -331,10 +327,10 @@ impl Graphics {
 
         gl_bind_vertex_array(self.vao);
         gl_bind_buffer(ARRAY_BUFFER, self.instances);
-        self.room = self.room.max(total * THING * 4);
+        self.room = self.room.max(total * INST * 4);
         gl_buffer_alloc(ARRAY_BUFFER, self.room, DYNAMIC_DRAW);
         if total > 0 {
-            buffer_sub_data(ARRAY_BUFFER, 0, &self.list[..total * THING]);
+            buffer_sub_data(ARRAY_BUFFER, 0, &self.list[..total * INST]);
         }
 
         gl_active_texture(TEXTURE0);

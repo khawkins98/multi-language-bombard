@@ -221,17 +221,19 @@ extern "C" fn phys_snapped(h: u64) -> i32 {
 #[unsafe(no_mangle)]
 extern "C" fn phys_crushed(h: u64) -> i32 {
     with(h, |p| {
+        let mut n = 0;
         for i in 1..p.world.bodies.len() {
-            if p.world.held || p.out.len() >= MAX_REPORTS {
+            if p.world.held || n >= MAX_REPORTS {
                 break;
             }
             let b = &p.world.bodies[i];
             if b.live && b.awake && b.strength > 0.0 && b.load > b.strength {
                 p.out.push(slot(i));
+                p.out.push(b.peak_along);
+                n += 1;
             }
         }
-        let n = p.out.len() as i32;
-        p.send(n)
+        p.send(n as i32)
     })
 }
 
@@ -253,13 +255,14 @@ extern "C" fn phys_stress(h: u64) -> i32 {
     with(h, |p| {
         for i in 1..p.world.bodies.len() {
             let b = &p.world.bodies[i];
-            let s = if !b.live {
-                0.0
+            if !b.live {
+                p.out.extend_from_slice(&[0.0; 6]);
             } else {
-                let c = if b.strength > 0.0 { b.load / b.strength } else { 0.0 };
-                if c > b.strain { c } else { b.strain }
-            };
-            p.out.push(s);
+                for k in 0..6 {
+                    let c = if b.strength > 0.0 { b.face_load[k] / b.strength } else { 0.0 };
+                    p.out.push(if c > b.face_strain[k] { c } else { b.face_strain[k] });
+                }
+            }
         }
         let n = p.world.bodies.len() as i32 - 1;
         p.send(n)

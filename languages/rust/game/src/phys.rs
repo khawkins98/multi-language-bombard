@@ -8,9 +8,9 @@ unsafe extern "C" {
     fn phys_hits(out: *mut Hit, count: usize) -> i32;
     fn phys_knocks(out: *mut Knock, count: usize) -> i32;
     fn phys_snapped(out: *mut Vec3) -> i32;
-    fn phys_crushed(out: *mut f32, count: usize) -> i32;
+    fn phys_crushed(out: *mut Crushed, count: usize) -> i32;
     fn phys_poses(out: *mut Pose, count: usize);
-    fn phys_stress(out: *mut f32, count: usize);
+    fn phys_stress(out: *mut [f32; 6], count: usize);
     fn phys_ray(ax: f32, ay: f32, az: f32, bx: f32, by: f32, bz: f32, out: *mut Vec3) -> i32;
 
     // These take plain numbers and check them, so nothing passed to them can go wrong.
@@ -93,6 +93,20 @@ impl Knock {
     }
 }
 
+/// A crushed part and where along its longest local axis to split it.
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+pub struct Crushed {
+    slot: f32,
+    pub split_along: f32,
+}
+
+impl Crushed {
+    pub fn slot(&self) -> Slot {
+        self.slot as Slot
+    }
+}
+
 /// How much a joint takes before it breaks, and how freely it turns: 0 for a stiff joint, or the frequency of a spring.
 #[derive(Clone, Copy)]
 pub struct Hold {
@@ -161,18 +175,18 @@ pub fn snapped() -> Option<(i32, Vec3)> {
     (count > 0).then_some((count, at))
 }
 
-/// The parts carrying more than their strength.
-pub fn crushed(out: &mut [f32]) -> impl Iterator<Item = Slot> {
+/// The parts carrying more than their strength, with their split positions.
+pub fn crushed(out: &mut [Crushed]) -> &[Crushed] {
     let n = unsafe { phys_crushed(out.as_mut_ptr(), out.len()) };
-    out[..n as usize].iter().map(|&slot| slot as Slot)
+    &out[..n as usize]
 }
 
 pub fn poses(out: &mut [Pose]) {
     unsafe { phys_poses(out.as_mut_ptr(), out.len()) }
 }
 
-/// How close each part is to breaking: 1 is the limit.
-pub fn stress(out: &mut [f32]) {
+/// How close each of a part's six faces is to breaking: 1 is the limit.
+pub fn stress(out: &mut [[f32; 6]]) {
     unsafe { phys_stress(out.as_mut_ptr(), out.len()) }
 }
 
