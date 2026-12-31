@@ -27,10 +27,21 @@ struct Body {
     float face_load[6]{};
     float face_strain[6]{};
     float peak_force = 0, peak_along = 0;
+    float bend_stress = 0, bend_along = 0;
+    float fatigue = 0, joint_damage = 0;
     // Worked out from the pose whenever it changes.
     Axes axes{};
     Vec3 low{}, high{};
 };
+
+struct BeamLoad {
+    float f1[8]{};
+    float f2[8]{};
+    float m1[8]{};
+    float m2[8]{};
+};
+
+inline float comp(Vec3 v, int i) { return i == 0 ? v.x : i == 1 ? v.y : v.z; }
 
 struct Motion {
     Vec3 v, w;
@@ -71,6 +82,8 @@ struct Joint {
     Vec3 normal_b{};
     Quat rest;  // b's turn as seen from a, when built.
     float force, torque, turn;
+    float arm1 = 0.1f, arm2 = 0.1f;
+    float damage = 0;
     float bend;  // How far a limp limb can bend, as twice the sine of half the angle.
     int figure;  // Joints of one figure go limp together. -1 for a weld.
     bool limp = false;
@@ -116,6 +129,7 @@ struct JointRow {
     Softness hold, spring;
     bool springy, limp;
     Vec3 push, twist;
+    Vec3 push_total{}, twist_total{};
     // The end of a limp limb's travel.
     Vec3 axis{};
     float room = 0, stop_mass = 0, stop = 0;
@@ -131,7 +145,8 @@ public:
     void reset();
     void hold(bool on) { held_ = on; }
     int add(Body b, float density, Vec3 velocity = {});
-    int add_chunk(std::size_t from, Vec3 offset, Vec3 half, float density);
+    int add_chunk(std::size_t from, Vec3 offset, Vec3 half, float density, float strength, float spall);
+    void transfer_joints(std::size_t parent, int child0, int child1, int axis, float split_coord);
     void remove(std::size_t i);
     void join(std::size_t a, std::size_t b, Vec3 at, float force, float torque, float turn, float bend, int figure);
     void blast(Vec3 at, float radius, float impulse);
@@ -150,6 +165,8 @@ public:
 
 private:
     void refresh(std::size_t i);
+    void compute_arms(Joint& j) const;
+    void add_beam_load(std::size_t idx, Vec3 f_world, Vec3 tau_world, Vec3 at_local);
     void build_grid();
     void link_partners();
     void find_contacts();
@@ -171,6 +188,7 @@ private:
 
     bool held_ = false;
     std::vector<Joint> joints_;
+    std::vector<BeamLoad> beam_loads_;
     // What the awake remember from the last step, linked by their b, and what the sleeping do.
     std::vector<Touch> touches_, resting_;
     std::vector<int> first_touch_, next_touch_;

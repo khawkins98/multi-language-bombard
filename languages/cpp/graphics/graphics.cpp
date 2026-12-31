@@ -51,8 +51,8 @@ IMPORT(gl_draw_arrays_instanced) void gl_draw_arrays_instanced(int mode, int fir
 namespace {
 
 constexpr int kShadowSize = 2048;
-constexpr int kThing = 19;
-constexpr int kInst = 20;
+constexpr int kThing = 21;
+constexpr int kInst = 22;
 constexpr int kCubeCorners = 36;
 constexpr int kRings = 12;
 constexpr int kSides = 18;
@@ -266,8 +266,8 @@ struct Graphics {
         gl_vertex_attrib_pointer(3, 4, kFloat, 0, kStride, start + 12);
         gl_vertex_attrib_pointer(4, 3, kFloat, 0, kStride, start + 28);
         gl_vertex_attrib_pointer(5, 4, kFloat, 0, kStride, start + 40);
-        gl_vertex_attrib_pointer(6, 3, kFloat, 0, kStride, start + 56);
-        gl_vertex_attrib_pointer(7, 3, kFloat, 0, kStride, start + 68);
+        gl_vertex_attrib_pointer(6, 4, kFloat, 0, kStride, start + 56);
+        gl_vertex_attrib_pointer(7, 4, kFloat, 0, kStride, start + 72);
         gl_draw_arrays_instanced(kTriangles, first, count, n);
     }
 
@@ -282,7 +282,14 @@ struct Graphics {
             for (int c = 0; c < 3; ++c) { list[to + 10 + c] = tint[c] * shade; }
         }
         list[to + 13] = (kind == kLookGlass) ? kGlassAlpha : 1.0f;
-        for (std::size_t i = 0; i < 6; ++i) { list[to + 14 + i] = in[from + 13 + i]; }
+        list[to + 14] = in[from + 13];
+        list[to + 15] = in[from + 14];
+        list[to + 16] = in[from + 15];
+        list[to + 17] = in[from + 19];
+        list[to + 18] = in[from + 16];
+        list[to + 19] = in[from + 17];
+        list[to + 20] = in[from + 18];
+        list[to + 21] = in[from + 20];
     }
 
     void frame(int count, int width, int height) {

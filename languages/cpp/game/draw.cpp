@@ -8,10 +8,10 @@ namespace {
 // The camera looks at where a shot is after this much flat distance.
 constexpr float kLookRange = 23.5f;
 
-constexpr Stress kNoFaceStress{{kNoStress, kNoStress, kNoStress}, {kNoStress, kNoStress, kNoStress}};
+constexpr Stress kNoFaceStress{{kNoStress, kNoStress, kNoStress}, {kNoStress, kNoStress, kNoStress}, 0.0f, 0.0f};
 
 Thing thing(Vec3 at, Quat turn, Vec3 half, float shade, Shape shape, Look look, Stress stress = kNoFaceStress) {
-    return {at, turn, half, shade, static_cast<float>(shape), static_cast<float>(look), stress.neg, stress.pos};
+    return {at, turn, half, shade, static_cast<float>(shape), static_cast<float>(look), stress.neg, stress.pos, stress.mid, stress.damage};
 }
 
 }  // namespace
@@ -44,12 +44,13 @@ void DrawingList::draw(const Game& game, bool show_stress) {
     things_.clear();
     things_.push_back(thing({0, -1, 0}, {}, {150, 1, 150}, 0.66f, Shape::Box, Look::Ground));
     put_cannon(game);
-    stress_.assign(game.parts.size(), kNoFaceStress);
-    if (show_stress) phys_stress(stress_.data(), stress_.size());
+    stress_.resize(game.parts.size());
+    phys_stress(stress_.data(), stress_.size());
     for (const auto& [part, pose, stress] : std::views::zip(game.parts, game.poses, stress_)) {
         if (!part.live) continue;
         const Shape shape = part.material == Material::Shot ? Shape::Ball : Shape::Box;
-        things_.push_back(thing(pose.at, pose.turn, part.half, part.shade, shape, part.look, stress));
+        const Stress shown = show_stress ? stress : Stress{{kNoStress, kNoStress, kNoStress}, {kNoStress, kNoStress, kNoStress}, 0.0f, stress.damage};
+        things_.push_back(thing(pose.at, pose.turn, part.half, part.shade, shape, part.look, shown));
     }
     const Vec3 cam_eye{
         game.eye.x - sine(game.yaw) * (game.kick * 0.12f),

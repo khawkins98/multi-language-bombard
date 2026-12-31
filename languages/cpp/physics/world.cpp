@@ -43,6 +43,7 @@ void World::reset() {
     bodies.push_back({.awake = false, .friction = 0.6f, .axes = axes_of({})});
     motion.emplace_back();
     mass_.emplace_back();
+    beam_loads_.emplace_back();
 }
 
 // Works out what follows from a part's pose. The space a ball takes includes where it is going.
@@ -79,14 +80,71 @@ int World::add(Body b, float density, Vec3 velocity) {
     bodies.push_back(b);
     motion.push_back({velocity, {}});
     mass_.emplace_back();
+    beam_loads_.emplace_back();
     refresh(bodies.size() - 1);
     grid_fresh_ = links_fresh_ = false;
     return static_cast<int>(bodies.size()) - 2;
 }
 
-int World::add_chunk(std::size_t from, Vec3 offset, Vec3 half, float density) {
+int World::add_chunk(std::size_t from, Vec3 offset, Vec3 half, float density, float strength, float spall) {
     const Body& whole = bodies[from];
-    return add({.at = whole.at + whole.axes * offset, .turn = whole.turn, .half = half, .friction = 0.6f}, density, motion[from].v);
+    const Vec3 world_off = whole.axes * offset;
+    const Vec3 parent_w = motion[from].w;
+    Vec3 vel = motion[from].v + cross(parent_w, world_off);
+    if (spall > 0.0f) {
+        const float len = length(world_off);
+        if (len > 1e-4f) vel += world_off * (spall / len);
+    }
+    const int slot = add({.at = whole.at + world_off, .turn = whole.turn, .half = half, .friction = 0.6f, .strength = strength}, density, vel);
+    if (slot >= 0) motion[static_cast<std::size_t>(slot + 1)].w = parent_w;
+    return slot;
+}
+
+void World::compute_arms(Joint& j) const {
+    const Body& b = bodies[j.b];
+    const int bn = (std::fabs(j.normal_b.x) > 0.5f) ? 0 : (std::fabs(j.normal_b.y) > 0.5f) ? 1 : 2;
+    const int t1 = (bn + 1) % 3;
+    const int t2 = (bn + 2) % 3;
+    const float b1 = comp(b.half, t1);
+    const float b2 = comp(b.half, t2);
+    if (j.a == 0) {
+        j.arm1 = most(b1, 0.10f);
+        j.arm2 = most(b2, 0.10f);
+    } else {
+        const Body& a = bodies[j.a];
+        const Vec3 d1 = absolute(to_local(a.axes, b.axes[t1]));
+        const Vec3 d2 = absolute(to_local(a.axes, b.axes[t2]));
+        j.arm1 = most(least(dot(d1, a.half), b1), 0.10f);
+        j.arm2 = most(least(dot(d2, a.half), b2), 0.10f);
+    }
+}
+
+void World::transfer_joints(std::size_t parent, int child0, int child1, int axis, float split_coord) {
+    const Body& p = bodies[parent];
+    for (Joint& j : joints_) {
+        if (j.force < 10000.0f) continue;
+        if (j.a != parent && j.b != parent) continue;
+        const bool is_a = (j.a == parent);
+        const Vec3 at_p = is_a ? j.at_a : j.at_b;
+        const int target = comp(at_p, axis) < split_coord ? child0 : child1;
+        if (target <= 0) continue;
+        const std::size_t t = static_cast<std::size_t>(target);
+        if (!is_live(t)) continue;
+        const Body& child = bodies[t];
+        const Vec3 world_at = p.at + p.axes * at_p;
+        const Vec3 new_at = to_local(child.axes, world_at - child.at);
+        if (is_a) {
+            j.a = t;
+            j.at_a = new_at;
+        } else {
+            j.b = t;
+            j.at_b = new_at;
+        }
+        compute_arms(j);
+        if (j.a > 0) wake(j.a);
+        wake(j.b);
+    }
+    links_fresh_ = false;
 }
 
 void World::remove(std::size_t i) {
@@ -107,8 +165,10 @@ void World::join(std::size_t a, std::size_t b, Vec3 at, float force, float torqu
     if (uy >= ux && uy >= uz) normal_b = {0, at_b.y < 0 ? 1.0f : -1.0f, 0};
     else if (ux >= uz) normal_b = {at_b.x < 0 ? 1.0f : -1.0f, 0, 0};
     else normal_b = {0, 0, at_b.z < 0 ? 1.0f : -1.0f};
-    joints_.push_back({.a = a, .b = b, .at_a = to_local(p.axes, at - p.at), .at_b = at_b, .normal_b = normal_b, .rest = reversed(p.turn) * q.turn,
-                       .force = force, .torque = torque, .turn = turn, .bend = 2 * sine(bend * 0.5f), .figure = figure});
+    Joint j{.a = a, .b = b, .at_a = to_local(p.axes, at - p.at), .at_b = at_b, .normal_b = normal_b, .rest = reversed(p.turn) * q.turn,
+            .force = force, .torque = torque, .turn = turn, .bend = 2 * sine(bend * 0.5f), .figure = figure};
+    compute_arms(j);
+    joints_.push_back(j);
     links_fresh_ = false;
 }
 

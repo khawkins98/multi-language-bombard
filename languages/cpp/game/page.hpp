@@ -18,8 +18,10 @@ struct Thing {
     float shade, shape, look;
     Vec3 stress_neg;
     Vec3 stress_pos;
+    float stress_mid;
+    float damage;
 };
-static_assert(sizeof(Thing) == 19 * sizeof(float));
+static_assert(sizeof(Thing) == 21 * sizeof(float));
 
 struct Camera {
     Vec3 eye, direction;

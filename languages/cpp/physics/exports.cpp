@@ -45,9 +45,19 @@ int phys_box(std::uint64_t h, float x, float y, float z, float qx, float qy, flo
     if (slot < 0) __builtin_trap();
     return slot;
 }
-EXPORT(phys_chunk) int phys_chunk(std::uint64_t h, int from, float ox, float oy, float oz, float hx, float hy, float hz, float density) {
+EXPORT(phys_chunk)
+int phys_chunk(std::uint64_t h, int from, float ox, float oy, float oz, float hx, float hy, float hz, float density, float strength, float spall) {
     World& w = at(h).world;
-    return from >= 0 && w.is_live(body(from)) ? w.add_chunk(body(from), {ox, oy, oz}, {hx, hy, hz}, density) : -1;
+    return from >= 0 && w.is_live(body(from)) ? w.add_chunk(body(from), {ox, oy, oz}, {hx, hy, hz}, density, strength, spall) : -1;
+}
+EXPORT(phys_transfer_joints)
+void phys_transfer_joints(std::uint64_t h, int parent, int child0, int child1, int axis, float split_coord) {
+    World& w = at(h).world;
+    if (parent >= 0 && w.is_live(body(parent))) {
+        const int c0 = child0 >= 0 ? static_cast<int>(body(child0)) : -1;
+        const int c1 = child1 >= 0 ? static_cast<int>(body(child1)) : -1;
+        w.transfer_joints(body(parent), c0, c1, axis, split_coord);
+    }
 }
 EXPORT(phys_ball) int phys_ball(std::uint64_t h, float x, float y, float z, float vx, float vy, float vz, float radius, float density, float bounce) {
     return at(h).world.add({.at = {x, y, z}, .half = {radius, radius, radius}, .ball = true, .friction = 0.6f, .bounce = bounce}, density, {vx, vy, vz});
@@ -111,14 +121,20 @@ EXPORT(phys_snapped) int phys_snapped(std::uint64_t h) {
 
 EXPORT(phys_crushed) int phys_crushed(std::uint64_t h) {
     Physics& p = at(h);
-    for (std::size_t i = 1; !p.world.held() && i < p.world.bodies.size() && p.out.size() < kMaxReports * 2; i++) {
+    for (std::size_t i = 1; !p.world.held() && i < p.world.bodies.size() && p.out.size() < kMaxReports * 3; i++) {
         const Body& b = p.world.bodies[i];
-        if (b.live && b.awake && b.strength > 0 && b.load > b.strength) {
+        if (!b.live || !b.awake || b.strength <= 0.0f) continue;
+        const float health = most(1.0f - b.fatigue, 0.05f);
+        const float eff_crush = (b.load / b.strength) / health;
+        const float eff_flex = b.bend_stress / health;
+        if (eff_crush >= 1.0f || eff_flex >= 1.0f || b.fatigue >= 1.0f) {
+            const bool compress = eff_crush >= eff_flex;
             p.out.push_back(slot(i));
-            p.out.push_back(b.peak_along);
+            p.out.push_back(compress ? b.peak_along : b.bend_along);
+            p.out.push_back(compress ? 1.0f : 0.0f);
         }
     }
-    return p.send(static_cast<int>(p.out.size() / 2));
+    return p.send(static_cast<int>(p.out.size() / 3));
 }
 
 EXPORT(phys_poses) int phys_poses(std::uint64_t h) {
@@ -134,9 +150,12 @@ EXPORT(phys_stress) int phys_stress(std::uint64_t h) {
     Physics& p = at(h);
     for (const Body& b : p.world.bodies | std::views::drop(1)) {
         if (!b.live) {
-            for (int k = 0; k < 6; k++) p.out.push_back(0.0f);
+            for (int k = 0; k < 8; k++) p.out.push_back(0.0f);
         } else {
-            for (int k = 0; k < 6; k++) p.out.push_back(most(b.strength > 0 ? b.face_load[k] / b.strength : 0.0f, b.face_strain[k]));
+            const float health = most(1.0f - b.fatigue, 0.05f);
+            for (int k = 0; k < 6; k++) p.out.push_back(most(b.strength > 0.0f ? (b.face_load[k] / b.strength) / health : 0.0f, b.face_strain[k]));
+            p.out.push_back(b.strength > 0.0f ? b.bend_stress / health : 0.0f);
+            p.out.push_back(most(b.joint_damage, b.fatigue));
         }
     }
     return p.send(static_cast<int>(p.world.bodies.size()) - 1);

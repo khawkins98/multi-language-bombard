@@ -35,6 +35,7 @@ struct Part {
     ShotKind shot{};  // Only means something when material is Shot.
     bool live = true;
     bool spent = false;  // A shot that has already done its damage.
+    std::uint8_t gen = 0;  // Fracture generation: 0 original, 2 rubble.
 };
 
 struct Phase {
@@ -100,8 +101,8 @@ private:
     void take_crushed();
     void burn_fuses();
     void crack(Vec3 at, float radius);
-    void split(std::size_t slot, int nx, int ny, int nz);
-    void split_at(std::size_t slot, int axis, float t);
+    void split(std::size_t slot, int nx, int ny, int nz, float spall = 0.0f);
+    void split_at(std::size_t slot, int axis, float t, bool transfer_joints = true);
     void watch_dummies();
     void make_sounds() const;
 };
