@@ -1,0 +1,651 @@
+//! The parts, who is near whom, and who sleeps.
+
+use crate::matrix::{Axes, Sym3, abs_v, axes_of, least, length, most, mul_quat, reversed, turned};
+use crate::shapes::{collide, collide_ground, meet};
+use math::{Quat, Vec3, sin, v3};
+
+pub const K_STEP: f32 = 1.0 / 60.0;
+pub const K_SUBSTEPS: usize = 4;
+pub const K_SUB: f32 = K_STEP / K_SUBSTEPS as f32;
+pub const K_PER_SUB: f32 = 1.0 / K_SUB;
+pub const K_MARGIN: f32 = 0.008;
+
+const K_MAX_SLOTS: usize = 12000;
+const K_MAX_JOINTS: usize = 24000;
+const K_BLAST_SPEED: f32 = 18.0;
+const K_FLOOR: f32 = -20.0;
+const K_STILL_TIME: f32 = 0.5;
+
+const K_CELLS_PER_METRE: f32 = 0.8;
+const K_ACROSS: i32 = 32;
+const K_UP: i32 = 16;
+const K_CELLS: usize = (K_ACROSS * K_UP * K_ACROSS) as usize;
+
+#[derive(Clone, Copy, Default)]
+pub struct Body {
+    pub at: Vec3,
+    pub turn: Quat,
+    pub half: Vec3,
+    pub ball: bool,
+    pub live: bool,
+    pub awake: bool,
+    pub mass: f32,
+    pub friction: f32,
+    pub bounce: f32,
+    pub strength: f32,
+    pub per_mass: f32,
+    pub per_inertia: Vec3,
+    pub still: f32,
+    pub island: usize,
+    pub load: f32,
+    pub strain: f32,
+    pub axes: Axes,
+    pub low: Vec3,
+    pub high: Vec3,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Motion {
+    pub v: Vec3,
+    pub w: Vec3,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Shift {
+    pub r#move: Vec3,
+    pub turn: Vec3,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Mass {
+    pub per_mass: f32,
+    pub per_inertia: Sym3,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Point {
+    pub from_a: Vec3,
+    pub from_b: Vec3,
+    pub gap: f32,
+}
+
+#[derive(Clone, Copy)]
+pub struct Manifold {
+    pub normal: Vec3,
+    pub count: usize,
+    pub axis: i32,
+    pub points: [Point; 4],
+}
+
+impl Default for Manifold {
+    fn default() -> Self {
+        Self { normal: Vec3::default(), count: 0, axis: -1, points: [Point::default(); 4] }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Touch {
+    pub a: usize,
+    pub b: usize,
+    pub count: usize,
+    pub axis: i32,
+    pub place: [Vec3; 4],
+    pub push: [f32; 4],
+    pub slide: [f32; 2],
+    pub twist: f32,
+}
+
+#[derive(Clone, Copy)]
+pub struct Joint {
+    pub a: usize,
+    pub b: usize,
+    pub at_a: Vec3,
+    pub at_b: Vec3,
+    pub rest: Quat,
+    pub force: f32,
+    pub torque: f32,
+    pub turn: f32,
+    pub bend: f32,
+    pub figure: i32,
+    pub limp: bool,
+    pub push: Vec3,
+    pub twist: Vec3,
+    pub stop: f32,
+}
+
+#[derive(Clone, Copy)]
+pub struct Meeting {
+    pub place: Vec3,
+    pub speed: f32,
+    pub a: usize,
+    pub b: usize,
+}
+
+#[derive(Clone, Copy)]
+pub struct Softness {
+    pub bias: f32,
+    pub mass: f32,
+    pub impulse: f32,
+}
+
+impl Default for Softness {
+    fn default() -> Self {
+        Self { bias: 0.0, mass: 1.0, impulse: 0.0 }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Row {
+    pub arm_a: Vec3,
+    pub arm_b: Vec3,
+    pub turn_a: Vec3,
+    pub turn_b: Vec3,
+    pub mass: f32,
+    pub impulse: f32,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct PointRow {
+    pub row: Row,
+    pub gap: f32,
+    pub speed: f32,
+    pub total: f32,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct ContactRow {
+    pub a: usize,
+    pub b: usize,
+    pub first: usize,
+    pub count: usize,
+    pub normal: Vec3,
+    pub side: [Vec3; 2],
+    pub per_a: f32,
+    pub per_b: f32,
+    pub friction: f32,
+    pub bounce: f32,
+    pub soft: Softness,
+    pub slide: [Row; 2],
+    pub twist_a: Vec3,
+    pub twist_b: Vec3,
+    pub twist_mass: f32,
+    pub twist: f32,
+    pub lever: f32,
+    pub axis: i32,
+    pub place: [Vec3; 4],
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct JointRow {
+    pub a: usize,
+    pub b: usize,
+    pub joint: usize,
+    pub from_a: Vec3,
+    pub from_b: Vec3,
+    pub gap: Vec3,
+    pub tilt: Vec3,
+    pub push_mass: Sym3,
+    pub twist_mass: Sym3,
+    pub hold: Softness,
+    pub spring: Softness,
+    pub springy: bool,
+    pub limp: bool,
+    pub push: Vec3,
+    pub twist: Vec3,
+    pub axis: Vec3,
+    pub room: f32,
+    pub stop_mass: f32,
+    pub stop: f32,
+}
+
+fn cell(v: f32) -> i32 {
+    (v * K_CELLS_PER_METRE).floor() as i32
+}
+
+fn each_cell(low: Vec3, high: Vec3, mut visit: impl FnMut(usize)) {
+    for y in cell(low.y)..=cell(high.y) {
+        for z in cell(low.z)..=cell(high.z) {
+            for x in cell(low.x)..=cell(high.x) {
+                let c = (x & (K_ACROSS - 1)) + (z & (K_ACROSS - 1)) * K_ACROSS + (y & (K_UP - 1)) * (K_ACROSS * K_ACROSS);
+                visit(c as usize);
+            }
+        }
+    }
+}
+
+fn near(a: &Body, b: &Body) -> bool {
+    a.low.x <= b.high.x && b.low.x <= a.high.x && a.low.y <= b.high.y && b.low.y <= a.high.y && a.low.z <= b.high.z && b.low.z <= a.high.z
+}
+
+fn run_up(counts: &mut [u32]) -> usize {
+    let mut total = 0_u32;
+    for n in counts.iter_mut() {
+        total += *n;
+        *n = total;
+    }
+    total as usize
+}
+
+#[derive(Default)]
+pub struct World {
+    pub bodies: Vec<Body>,
+    pub motion: Vec<Motion>,
+    pub meetings: Vec<Meeting>,
+    pub broken: i32,
+    pub snapped: i32,
+    pub snapped_at: Vec3,
+    pub held: bool,
+    pub joints: Vec<Joint>,
+    pub touches: Vec<Touch>,
+    pub resting: Vec<Touch>,
+    pub first_touch: Vec<i32>,
+    pub next_touch: Vec<i32>,
+    pub cells: Vec<u32>,
+    pub cell_parts: Vec<u32>,
+    pub grid_fresh: bool,
+    pub links: Vec<u32>,
+    pub link_parts: Vec<u32>,
+    pub links_fresh: bool,
+    pub awake_list: Vec<usize>,
+    pub rank: Vec<usize>,
+    pub seen: Vec<usize>,
+    pub parent: Vec<usize>,
+    pub mass: Vec<Mass>,
+    pub shift: Vec<Shift>,
+    pub contacts: Vec<ContactRow>,
+    pub points: Vec<PointRow>,
+    pub rows: Vec<JointRow>,
+}
+
+impl World {
+    pub fn reset(&mut self) {
+        *self = Self::default();
+        self.bodies.push(Body { live: true, awake: false, friction: 0.6, axes: axes_of(Quat::default()), ..Body::default() });
+        self.motion.push(Motion::default());
+        self.mass.push(Mass::default());
+    }
+
+    pub fn is_live(&self, i: usize) -> bool {
+        i < self.bodies.len() && self.bodies[i].live
+    }
+
+    pub fn refresh(&mut self, i: usize) {
+        let b = &mut self.bodies[i];
+        b.axes = axes_of(b.turn);
+        self.mass[i] = Mass { per_mass: b.per_mass, per_inertia: turned(b.axes, b.per_inertia) };
+        let around = if b.ball {
+            b.half
+        } else {
+            abs_v(b.axes.cols[0]) * b.half.x + abs_v(b.axes.cols[1]) * b.half.y + abs_v(b.axes.cols[2]) * b.half.z
+        };
+        let margin = v3(K_MARGIN, K_MARGIN, K_MARGIN);
+        b.low = b.at - around - margin;
+        b.high = b.at + around + margin;
+        if !b.ball {
+            return;
+        }
+        let path = self.motion[i].v * K_STEP;
+        b.low = b.low + v3(least(path.x, 0.0), least(path.y, 0.0), least(path.z, 0.0));
+        b.high = b.high + v3(most(path.x, 0.0), most(path.y, 0.0), most(path.z, 0.0));
+    }
+
+    pub fn add(&mut self, mut b: Body, density: f32, velocity: Vec3) -> i32 {
+        if self.bodies.len() > K_MAX_SLOTS {
+            return -1;
+        }
+        let h = b.half;
+        let s = v3(h.x * h.x, h.y * h.y, h.z * h.z);
+        if b.ball {
+            b.mass = 4.1887903 * h.x * s.x * density;
+            let k = 2.5 / (b.mass * s.x);
+            b.per_inertia = v3(k, k, k);
+        } else {
+            b.mass = 8.0 * h.x * h.y * h.z * density;
+            let third = b.mass / 3.0;
+            let inertia = v3(third * (s.y + s.z), third * (s.x + s.z), third * (s.x + s.y));
+            let floor = 0.5 * most(inertia.x, most(inertia.y, inertia.z));
+            b.per_inertia = v3(1.0 / most(inertia.x, floor), 1.0 / most(inertia.y, floor), 1.0 / most(inertia.z, floor));
+        }
+        b.per_mass = 1.0 / b.mass;
+        b.live = true;
+        b.awake = true;
+        self.bodies.push(b);
+        self.motion.push(Motion { v: velocity, w: Vec3::default() });
+        self.mass.push(Mass::default());
+        let idx = self.bodies.len() - 1;
+        self.refresh(idx);
+        self.grid_fresh = false;
+        self.links_fresh = false;
+        idx as i32 - 1
+    }
+
+    pub fn add_chunk(&mut self, from: usize, offset: Vec3, half: Vec3, density: f32) -> i32 {
+        let whole = self.bodies[from];
+        let v = self.motion[from].v;
+        self.add(Body { at: whole.at + whole.axes.mul_vec(offset), turn: whole.turn, half, friction: 0.6, ..Body::default() }, density, v)
+    }
+
+    pub fn remove(&mut self, i: usize) {
+        self.wake(i);
+        self.bodies[i].live = false;
+        self.bodies[i].awake = false;
+        self.joints.retain(|j| j.a != i && j.b != i);
+        self.grid_fresh = false;
+        self.links_fresh = false;
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn join(&mut self, a: usize, b: usize, at: Vec3, force: f32, torque: f32, turn: f32, bend: f32, figure: i32) {
+        if self.joints.len() >= K_MAX_JOINTS || !self.is_live(a) || !self.is_live(b) {
+            panic!();
+        }
+        let (p, q) = (self.bodies[a], self.bodies[b]);
+        self.joints.push(Joint {
+            a,
+            b,
+            at_a: p.axes.to_local(at - p.at),
+            at_b: q.axes.to_local(at - q.at),
+            rest: mul_quat(reversed(p.turn), q.turn),
+            force,
+            torque,
+            turn,
+            bend: 2.0 * sin(bend * 0.5),
+            figure,
+            limp: false,
+            push: Vec3::default(),
+            twist: Vec3::default(),
+            stop: 0.0,
+        });
+        self.links_fresh = false;
+    }
+
+    pub fn blast(&mut self, at: Vec3, radius: f32, impulse: f32) {
+        for i in 1..self.bodies.len() {
+            let b = self.bodies[i];
+            if !b.live {
+                continue;
+            }
+            let to = b.axes.to_local(at - b.at);
+            let out = abs_v(to) - b.half;
+            let fade = 1.0 - (length(v3(most(out.x, 0.0), most(out.y, 0.0), most(out.z, 0.0))) - radius) / (0.5 * radius);
+            if fade <= 0.0 {
+                continue;
+            }
+            let away = if length(to) > 0.0 { -to.unit() } else { v3(0.0, 1.0, 0.0) };
+            let shown = abs_v(away);
+            let area = 4.0 * (shown.x * b.half.y * b.half.z + shown.y * b.half.x * b.half.z + shown.z * b.half.x * b.half.y);
+            let speed = least(least(fade, 1.0) * impulse * area * b.per_mass, K_BLAST_SPEED);
+            self.wake(i);
+            self.motion[i].v = self.motion[i].v + b.axes.mul_vec(away) * speed;
+        }
+    }
+
+    pub fn awake_count(&self) -> i32 {
+        self.bodies.iter().filter(|b| b.awake).count() as i32
+    }
+
+    pub fn step(&mut self) {
+        self.meetings.clear();
+        self.snapped = 0;
+        self.awake_list.clear();
+        for i in 1..self.bodies.len() {
+            if self.bodies[i].awake {
+                self.awake_list.push(i);
+            }
+        }
+        if self.awake_list.is_empty() {
+            return;
+        }
+        self.find_contacts();
+        self.solve();
+        self.finish();
+        self.check_joints();
+        self.sleep();
+        for idx in 0..self.awake_list.len() {
+            let i = self.awake_list[idx];
+            if self.bodies[i].at.y < K_FLOOR {
+                self.remove(i);
+            }
+        }
+    }
+
+    pub fn build_grid(&mut self) {
+        if self.grid_fresh {
+            return;
+        }
+        self.grid_fresh = true;
+        self.cells.fill(0);
+        self.cells.resize(K_CELLS + 1, 0);
+        for i in 1..self.bodies.len() {
+            if self.bodies[i].live {
+                each_cell(self.bodies[i].low, self.bodies[i].high, |c| self.cells[c] += 1);
+            }
+        }
+        self.cell_parts.resize(run_up(&mut self.cells), 0);
+        for i in (1..self.bodies.len()).rev() {
+            if self.bodies[i].live {
+                each_cell(self.bodies[i].low, self.bodies[i].high, |c| {
+                    self.cells[c] -= 1;
+                    self.cell_parts[self.cells[c] as usize] = i as u32;
+                });
+            }
+        }
+    }
+
+    fn link_partners(&mut self) {
+        if self.links_fresh {
+            return;
+        }
+        self.links_fresh = true;
+        self.links.fill(0);
+        self.links.resize(self.bodies.len() + 1, 0);
+        for j in &self.joints {
+            self.links[j.a] += 1;
+            self.links[j.b] += 1;
+        }
+        self.link_parts.resize(run_up(&mut self.links), 0);
+        for j in &self.joints {
+            self.links[j.a] -= 1;
+            self.link_parts[self.links[j.a] as usize] = j.b as u32;
+            self.links[j.b] -= 1;
+            self.link_parts[self.links[j.b] as usize] = j.a as u32;
+        }
+    }
+
+    fn find_contacts(&mut self) {
+        self.build_grid();
+        self.link_partners();
+        self.contacts.clear();
+        self.points.clear();
+        self.rank.resize(self.bodies.len(), 0);
+        for (k, &i) in self.awake_list.iter().enumerate() {
+            self.rank[i] = k;
+        }
+        self.first_touch.fill(-1);
+        self.first_touch.resize(self.bodies.len(), -1);
+        self.next_touch.clear();
+        for idx in 0..self.touches.len() {
+            let b = self.touches[idx].b;
+            self.next_touch.push(self.first_touch[b]);
+            self.first_touch[b] = self.next_touch.len() as i32 - 1;
+        }
+        self.seen.fill(usize::MAX);
+        self.seen.resize(self.bodies.len(), usize::MAX);
+        let mut k = 0;
+        while k < self.awake_list.len() {
+            self.meet_neighbours(k);
+            k += 1;
+        }
+    }
+
+    fn find_touch(&self, a: usize, b: usize) -> Option<Touch> {
+        let mut t = self.first_touch[b];
+        while t >= 0 {
+            let touch = self.touches[t as usize];
+            if touch.a == a {
+                return Some(touch);
+            }
+            t = self.next_touch[t as usize];
+        }
+        None
+    }
+
+    fn meet_neighbours(&mut self, rank: usize) {
+        let i = self.awake_list[rank];
+        self.seen[i] = rank;
+        for k in self.links[i]..self.links[i + 1] {
+            self.seen[self.link_parts[k as usize] as usize] = rank;
+        }
+        let mut found = Manifold::default();
+        if self.seen[0] != rank && collide_ground(&self.bodies[i], self.motion[i].v, &mut found) {
+            let old = self.find_touch(0, i);
+            self.touch(0, i, old.as_ref(), &found);
+        }
+        let (low, high) = (self.bodies[i].low, self.bodies[i].high);
+        let (yc0, yc1) = (cell(low.y), cell(high.y));
+        let (zc0, zc1) = (cell(low.z), cell(high.z));
+        let (xc0, xc1) = (cell(low.x), cell(high.x));
+        for y in yc0..=yc1 {
+            for z in zc0..=zc1 {
+                for x in xc0..=xc1 {
+                    let c = ((x & (K_ACROSS - 1)) + (z & (K_ACROSS - 1)) * K_ACROSS + (y & (K_UP - 1)) * (K_ACROSS * K_ACROSS)) as usize;
+                    let (start, end) = (self.cells[c] as usize, self.cells[c + 1] as usize);
+                    for k in start..end {
+                        let j = self.cell_parts[k] as usize;
+                        if self.seen[j] == rank {
+                            continue;
+                        }
+                        self.seen[j] = rank;
+                        if (self.bodies[j].awake && self.rank[j] < rank) || !near(&self.bodies[i], &self.bodies[j]) {
+                            continue;
+                        }
+                        let (a, b) = (i.min(j), i.max(j));
+                        let old = self.find_touch(a, b);
+                        let hint = old.map_or(-1, |t| t.axis);
+                        let approach = (self.motion[b].v - self.motion[a].v) * K_STEP;
+                        if !collide(&self.bodies[a], &self.bodies[b], approach, hint, &mut found) {
+                            continue;
+                        }
+                        self.wake(j);
+                        self.touch(a, b, old.as_ref(), &found);
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn ray(&mut self, from: Vec3, to: Vec3) -> Option<Vec3> {
+        self.build_grid();
+        let mut nearest = 2.0_f32;
+        if from.y >= 0.0 && to.y < 0.0 {
+            let t = from.y / (from.y - to.y);
+            let p = from + (to - from) * t;
+            if p.x.abs() <= 150.0 && p.z.abs() <= 150.0 {
+                nearest = t;
+            }
+        }
+        if length(to - from) > 10.0 {
+            for b in &self.bodies[1..] {
+                if b.live {
+                    nearest = least(nearest, meet(b, from, to));
+                }
+            }
+        } else {
+            let low = v3(least(from.x, to.x), least(from.y, to.y), least(from.z, to.z));
+            let high = v3(most(from.x, to.x), most(from.y, to.y), most(from.z, to.z));
+            each_cell(low, high, |c| {
+                for k in self.cells[c]..self.cells[c + 1] {
+                    nearest = least(nearest, meet(&self.bodies[self.cell_parts[k as usize] as usize], from, to));
+                }
+            });
+        }
+        if nearest > 1.0 { None } else { Some(from + (to - from) * nearest) }
+    }
+
+    pub fn wake(&mut self, i: usize) {
+        if self.bodies[i].awake || !self.bodies[i].live {
+            return;
+        }
+        let island = self.bodies[i].island;
+        self.rank.resize(self.bodies.len(), 0);
+        self.first_touch.resize(self.bodies.len(), -1);
+        for k in 1..self.bodies.len() {
+            let b = &mut self.bodies[k];
+            if !b.live || b.awake || b.island != island {
+                continue;
+            }
+            b.awake = true;
+            b.still = 0.0;
+            self.rank[k] = self.awake_list.len();
+            self.awake_list.push(k);
+        }
+        let mut kept = Vec::new();
+        for t in self.resting.drain(..) {
+            if !self.bodies[t.b].awake {
+                kept.push(t);
+            } else {
+                self.touches.push(t);
+                self.next_touch.push(self.first_touch[t.b]);
+                self.first_touch[t.b] = self.next_touch.len() as i32 - 1;
+            }
+        }
+        self.resting = kept;
+    }
+
+    fn root(parent: &mut [usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            let p = parent[i];
+            parent[i] = parent[p];
+            i = parent[i];
+        }
+        i
+    }
+
+    fn unite(parent: &mut [usize], a: usize, b: usize) {
+        if a == 0 {
+            return;
+        }
+        let (ra, rb) = (Self::root(parent, a), Self::root(parent, b));
+        parent[ra.max(rb)] = ra.min(rb);
+    }
+
+    fn sleep(&mut self) {
+        if !self.awake_list.iter().any(|&i| self.bodies[i].still >= K_STILL_TIME) {
+            return;
+        }
+        self.parent.resize(self.bodies.len(), 0);
+        for &i in &self.awake_list {
+            self.parent[i] = i;
+        }
+        for c in &self.contacts {
+            Self::unite(&mut self.parent, c.a, c.b);
+        }
+        for j in &self.joints {
+            if self.bodies[j.b].awake {
+                Self::unite(&mut self.parent, j.a, j.b);
+            }
+        }
+        for &i in &self.awake_list {
+            let r = Self::root(&mut self.parent, i);
+            self.bodies[r].still = least(self.bodies[r].still, self.bodies[i].still);
+        }
+        for &i in &self.awake_list {
+            let r = Self::root(&mut self.parent, i);
+            if self.bodies[r].still < K_STILL_TIME {
+                continue;
+            }
+            self.bodies[i].awake = false;
+            self.bodies[i].island = r;
+            self.motion[i] = Motion::default();
+        }
+        let mut kept = Vec::new();
+        for t in self.touches.drain(..) {
+            if self.bodies[t.b].awake {
+                kept.push(t);
+            } else {
+                self.resting.push(t);
+            }
+        }
+        self.touches = kept;
+    }
+}
