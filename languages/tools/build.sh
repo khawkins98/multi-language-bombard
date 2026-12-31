@@ -35,7 +35,9 @@ build_blood() {
 build_cpp() {
     # shims.c is left out: C++ brings a real C library.
     # -ffp-contract=off stops clang rounding a sum differently when it works it out at compile time.
-    "$EMSDK/upstream/emscripten/em++" -std=c++23 -O3 -flto -DNDEBUG -msimd128 -ffp-contract=off -fno-exceptions -fno-rtti -Wall -Wextra \
+    # Library checks are on, so that an index out of range stops the game, as it does in Blood and Rust.
+    "$EMSDK/upstream/emscripten/em++" -std=c++23 -O3 -flto -DNDEBUG -msimd128 -ffp-contract=off \
+        -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST -fno-exceptions -fno-rtti -Wall -Wextra \
         -Iphysics cpp/*.cpp "$OUT/phys.o" "$OUT/lib/libbox3d.a" --no-entry -sALLOW_MEMORY_GROWTH -sINITIAL_MEMORY=2MB -sSTACK_SIZE=1MB -sERROR_ON_UNDEFINED_SYMBOLS=0 \
         -Wno-undefined -o dist/cpp.wasm
 }
