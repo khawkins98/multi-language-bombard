@@ -1,0 +1,281 @@
+// The parts, who is near whom, and who sleeps.
+#include "world.hpp"
+#include <algorithm>
+#include <limits>
+#include <ranges>
+
+namespace {
+
+constexpr std::size_t kMaxSlots = 12000;
+constexpr std::size_t kMaxJoints = 24000;
+constexpr float kBlastSpeed = 18;
+constexpr float kFloor = -20;  // Whatever rolls off the edge would fall for ever and never count as still.
+constexpr float kStillTime = 0.5f;
+
+// The grid covers 40 by 20 by 40 metres and then repeats. Parts that far apart only cost a look at each other.
+constexpr float kCellsPerMetre = 0.8f;
+constexpr int kAcross = 32, kUp = 16;
+constexpr std::size_t kCells = static_cast<std::size_t>(kAcross * kUp * kAcross);
+
+int cell(float v) { return static_cast<int>(std::floor(v * kCellsPerMetre)); }
+
+template <typename Visit>
+void each_cell(Vec3 low, Vec3 high, Visit visit) {
+    for (int y = cell(low.y); y <= cell(high.y); y++) for (int z = cell(low.z); z <= cell(high.z); z++) for (int x = cell(low.x); x <= cell(high.x); x++)
+        visit(static_cast<std::size_t>((x & (kAcross - 1)) + (z & (kAcross - 1)) * kAcross + (y & (kUp - 1)) * (kAcross * kAcross)));
+}
+
+bool near(const Body& a, const Body& b) {
+    return a.low.x <= b.high.x && b.low.x <= a.high.x && a.low.y <= b.high.y && b.low.y <= a.high.y && a.low.z <= b.high.z && b.low.z <= a.high.z;
+}
+
+// Turns counts into where each list ends. Filling every list backwards then leaves where it starts.
+std::uint32_t run_up(std::vector<std::uint32_t>& counts) {
+    std::uint32_t total = 0;
+    for (std::uint32_t& n : counts) total += n, n = total;
+    return total;
+}
+
+}  // namespace
+
+void World::reset() {
+    *this = World{};
+    bodies.push_back({.awake = false, .friction = 0.6f, .axes = axes_of({})});
+    motion.emplace_back();
+    mass_.emplace_back();
+}
+
+// Works out what follows from a part's pose. The space a ball takes includes where it is going.
+void World::refresh(std::size_t i) {
+    Body& b = bodies[i];
+    b.axes = axes_of(b.turn);
+    mass_[i] = {b.per_mass, turned(b.axes, b.per_inertia)};
+    const Vec3 around = b.ball ? b.half : absolute(b.axes.x) * b.half.x + absolute(b.axes.y) * b.half.y + absolute(b.axes.z) * b.half.z;
+    constexpr Vec3 margin{kMargin, kMargin, kMargin};
+    b.low = b.at - around - margin;
+    b.high = b.at + around + margin;
+    if (!b.ball) return;
+    const Vec3 path = motion[i].v * kStep;
+    b.low += {least(path.x, 0), least(path.y, 0), least(path.z, 0)};
+    b.high += {most(path.x, 0), most(path.y, 0), most(path.z, 0)};
+}
+
+int World::add(Body b, float density, Vec3 velocity) {
+    if (bodies.size() > kMaxSlots) return -1;
+    const Vec3 h = b.half, s{h.x * h.x, h.y * h.y, h.z * h.z};
+    if (b.ball) {
+        b.mass = 4.1887903f * h.x * s.x * density;
+        const float k = 2.5f / (b.mass * s.x);
+        b.per_inertia = {k, k, k};
+    } else {
+        b.mass = 8 * h.x * h.y * h.z * density;
+        const float third = b.mass / 3;
+        const Vec3 inertia{third * (s.y + s.z), third * (s.x + s.z), third * (s.x + s.y)};
+        // A long part turns about its length so easily that whatever is fixed to its side shakes it apart.
+        const float floor = 0.5f * most(inertia.x, most(inertia.y, inertia.z));
+        b.per_inertia = {1 / most(inertia.x, floor), 1 / most(inertia.y, floor), 1 / most(inertia.z, floor)};
+    }
+    b.per_mass = 1 / b.mass;
+    bodies.push_back(b);
+    motion.push_back({velocity, {}});
+    mass_.emplace_back();
+    refresh(bodies.size() - 1);
+    grid_fresh_ = links_fresh_ = false;
+    return static_cast<int>(bodies.size()) - 2;
+}
+
+int World::add_chunk(std::size_t from, Vec3 offset, Vec3 half, float density) {
+    const Body& whole = bodies[from];
+    return add({.at = whole.at + whole.axes * offset, .turn = whole.turn, .half = half, .friction = 0.6f}, density, motion[from].v);
+}
+
+void World::remove(std::size_t i) {
+    wake(i);
+    bodies[i].live = bodies[i].awake = false;
+    std::erase_if(joints_, [&](const Joint& j) { return j.a == i || j.b == i; });
+    grid_fresh_ = links_fresh_ = false;
+}
+
+void World::join(std::size_t a, std::size_t b, Vec3 at, float force, float torque, float turn, float bend, int figure) {
+    if (joints_.size() >= kMaxJoints || !is_live(a) || !is_live(b)) __builtin_trap();
+    const Body &p = bodies[a], &q = bodies[b];
+    joints_.push_back({.a = a, .b = b, .at_a = to_local(p.axes, at - p.at), .at_b = to_local(q.axes, at - q.at), .rest = reversed(p.turn) * q.turn,
+                       .force = force, .torque = torque, .turn = turn, .bend = 2 * sine(bend * 0.5f), .figure = figure});
+    links_fresh_ = false;
+}
+
+void World::blast(Vec3 at, float radius, float impulse) {
+    for (std::size_t i = 1; i < bodies.size(); i++) {
+        const Body& b = bodies[i];
+        if (!b.live) continue;
+        const Vec3 to = to_local(b.axes, at - b.at), out = absolute(to) - b.half;
+        const float fade = 1 - (length({most(out.x, 0), most(out.y, 0), most(out.z, 0)}) - radius) / (0.5f * radius);
+        if (fade <= 0) continue;
+        const Vec3 away = length(to) > 0 ? -unit(to) : Vec3{0, 1, 0}, shown = absolute(away);
+        const float area = 4 * (shown.x * b.half.y * b.half.z + shown.y * b.half.x * b.half.z + shown.z * b.half.x * b.half.y);
+        const float speed = least(least(fade, 1) * impulse * area * b.per_mass, kBlastSpeed);
+        wake(i);
+        motion[i].v += b.axes * away * speed;
+    }
+}
+
+int World::awake() const {
+    return static_cast<int>(std::ranges::count_if(bodies, &Body::awake));
+}
+
+void World::step() {
+    meetings.clear();
+    snapped = 0;
+    awake_.clear();
+    for (std::size_t i = 1; i < bodies.size(); i++) if (bodies[i].awake) awake_.push_back(i);
+    if (awake_.empty()) return;
+    find_contacts();
+    solve();
+    finish();
+    check_joints();
+    sleep();
+    for (const std::size_t i : awake_) if (bodies[i].at.y < kFloor) remove(i);
+}
+
+// ---------------------------------------------------------------- who is where
+
+void World::build_grid() {
+    if (grid_fresh_) return;
+    grid_fresh_ = true;
+    cells_.assign(kCells + 1, 0);
+    for (std::size_t i = 1; i < bodies.size(); i++) if (bodies[i].live) each_cell(bodies[i].low, bodies[i].high, [&](std::size_t c) { cells_[c]++; });
+    cell_parts_.resize(run_up(cells_));
+    for (std::size_t i = bodies.size() - 1; i > 0; i--) if (bodies[i].live) each_cell(bodies[i].low, bodies[i].high, [&](std::size_t c) { cell_parts_[--cells_[c]] = static_cast<std::uint32_t>(i); });
+}
+
+void World::link_partners() {
+    if (links_fresh_) return;
+    links_fresh_ = true;
+    links_.assign(bodies.size() + 1, 0);
+    for (const Joint& j : joints_) links_[j.a]++, links_[j.b]++;
+    link_parts_.resize(run_up(links_));
+    for (const Joint& j : joints_) link_parts_[--links_[j.a]] = static_cast<std::uint32_t>(j.b), link_parts_[--links_[j.b]] = static_cast<std::uint32_t>(j.a);
+}
+
+void World::find_contacts() {
+    build_grid();
+    link_partners();
+    contacts_.clear();
+    points_.clear();
+    rank_.resize(bodies.size());
+    for (std::size_t k = 0; k < awake_.size(); k++) rank_[awake_[k]] = k;
+    first_touch_.assign(bodies.size(), -1);
+    next_touch_.clear();
+    for (const Touch& t : touches_) link(t);
+    seen_.assign(bodies.size(), std::numeric_limits<std::size_t>::max());
+    // The list grows while this runs, when something that sleeps is touched.
+    for (std::size_t k = 0; k < awake_.size(); k++) meet_neighbours(k);
+}
+
+void World::link(const Touch& t) {
+    next_touch_.push_back(first_touch_[t.b]);
+    first_touch_[t.b] = static_cast<int>(next_touch_.size()) - 1;
+}
+
+// Finds what the part at this place in the awake list touches, leaving out what came earlier in the list.
+void World::meet_neighbours(std::size_t rank) {
+    const std::size_t i = awake_[rank];
+    seen_[i] = rank;
+    // Joined parts do not collide.
+    for (std::uint32_t k = links_[i]; k < links_[i + 1]; k++) seen_[link_parts_[k]] = rank;
+    Manifold found;
+    if (seen_[0] != rank && collide_ground(bodies[i], motion[i].v, found)) touch(0, i, find_touch(0, i), found);
+    each_cell(bodies[i].low, bodies[i].high, [&](std::size_t c) {
+        for (std::uint32_t k = cells_[c]; k < cells_[c + 1]; k++) {
+            const std::size_t j = cell_parts_[k];
+            if (seen_[j] == rank) continue;
+            seen_[j] = rank;
+            if ((bodies[j].awake && rank_[j] < rank) || !near(bodies[i], bodies[j])) continue;
+            const std::size_t a = std::min(i, j), b = std::max(i, j);
+            const Touch* old = find_touch(a, b);
+            if (!collide(bodies[a], bodies[b], (motion[b].v - motion[a].v) * kStep, old ? old->axis : -1, found)) continue;
+            wake(j);
+            touch(a, b, old, found);
+        }
+    });
+}
+
+bool World::ray(Vec3 from, Vec3 to, Vec3& out) {
+    build_grid();
+    float nearest = 2;
+    if (from.y >= 0 && to.y < 0) {
+        const float t = from.y / (from.y - to.y);
+        const Vec3 p = from + (to - from) * t;
+        if (std::fabs(p.x) <= 150 && std::fabs(p.z) <= 150) nearest = t;
+    }
+    // A long line crosses so many cells that it is quicker to ask every part.
+    if (length(to - from) > 10) {
+        for (std::size_t i = 1; i < bodies.size(); i++) if (bodies[i].live) nearest = least(nearest, meet(bodies[i], from, to));
+    } else {
+        const Vec3 low{least(from.x, to.x), least(from.y, to.y), least(from.z, to.z)}, high{most(from.x, to.x), most(from.y, to.y), most(from.z, to.z)};
+        each_cell(low, high, [&](std::size_t c) { for (std::uint32_t k = cells_[c]; k < cells_[c + 1]; k++) nearest = least(nearest, meet(bodies[cell_parts_[k]], from, to)); });
+    }
+    if (nearest > 1) return false;
+    out = from + (to - from) * nearest;
+    return true;
+}
+
+// ---------------------------------------------------------------- sleep
+
+// Wakes a part and everything that went to sleep with it.
+void World::wake(std::size_t i) {
+    if (bodies[i].awake || !bodies[i].live) return;
+    const std::size_t island = bodies[i].island;
+    rank_.resize(bodies.size());
+    first_touch_.resize(bodies.size(), -1);
+    for (std::size_t k = 1; k < bodies.size(); k++) {
+        Body& b = bodies[k];
+        if (!b.live || b.awake || b.island != island) continue;
+        b.awake = true;
+        b.still = 0;
+        rank_[k] = awake_.size();
+        awake_.push_back(k);
+    }
+    // What they remember about each other comes back with them.
+    std::erase_if(resting_, [&](const Touch& t) {
+        if (!bodies[t.b].awake) return false;
+        touches_.push_back(t);
+        link(t);
+        return true;
+    });
+}
+
+// Puts parts to sleep once everything they touch or are joined to has been still for a while.
+void World::sleep() {
+    if (std::ranges::none_of(awake_, [&](std::size_t i) { return bodies[i].still >= kStillTime; })) return;
+    parent_.resize(bodies.size());
+    for (const std::size_t i : awake_) parent_[i] = i;
+    const auto root = [&](std::size_t i) {
+        while (parent_[i] != i) i = parent_[i] = parent_[parent_[i]];
+        return i;
+    };
+    const auto unite = [&](std::size_t a, std::size_t b) {
+        if (a == 0) return;
+        a = root(a), b = root(b);
+        parent_[std::max(a, b)] = std::min(a, b);
+    };
+    for (const ContactRow& c : contacts_) unite(c.a, c.b);
+    for (const Joint& j : joints_) if (bodies[j.b].awake) unite(j.a, j.b);
+    // An island is only as still as its liveliest part. The root keeps count for the rest.
+    for (const std::size_t i : awake_) {
+        const std::size_t r = root(i);
+        bodies[r].still = least(bodies[r].still, bodies[i].still);
+    }
+    for (const std::size_t i : awake_) {
+        const std::size_t r = root(i);
+        if (bodies[r].still < kStillTime) continue;
+        bodies[i].awake = false;
+        bodies[i].island = r;
+        motion[i] = {};
+    }
+    std::erase_if(touches_, [&](const Touch& t) {
+        if (bodies[t.b].awake) return false;
+        resting_.push_back(t);
+        return true;
+    });
+}
