@@ -1,4 +1,4 @@
-// Times every implementation in Node and prints a table. Usage: node tools/bench.mjs [rounds]
+// Times every implementation in Node and prints a table. Usage: node tools/bench.mjs [rounds, at least 2]
 import { readFile } from "node:fs/promises";
 import { cpus } from "node:os";
 import { gzipSync } from "node:zlib";
@@ -15,7 +15,7 @@ const clock = () => {
 };
 const results = await compare(modules, rounds, undefined, clock);
 
-console.log(`Node ${process.version}, ${cpus()[0].model}, ${rounds} rounds. In brackets: how far apart two halves of the rounds are.`);
+console.log(`Node ${process.version}, ${cpus()[0].model}, ${rounds} rounds. In brackets: how far apart two halves of the rounds are, plus one clock step.`);
 const row = (name, cells) => console.log(name.padEnd(24) + cells.map((c) => c.padEnd(20)).join(""));
 row("", LANGUAGES);
 for (const { key, name, unit } of MEASURES) {
