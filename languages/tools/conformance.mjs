@@ -91,6 +91,22 @@ async function rules(wasm) {
     for (let i = 0; i < 200; i++) step(game);
     check(game.read("moving") > 0 && game.read("cracked") === 0, "a bouncy ball cracks nothing");
 
+    // A post with many boards once kept joints that could not break, which threw its boards about for ever.
+    let restless = 0;
+    for (const shot of [0, 1, 3]) {
+        game.start(0, true);
+        settle(game);
+        for (const x of [-2.2, 0.2, 2.2]) {
+            game.pick(shot);
+            game.aimAt(x, 1.6, 2);
+            game.fire();
+            for (let i = 0; i < 60; i++) step(game);
+        }
+        for (let i = 0; i < 1500; i++) step(game);
+        if (game.read("moving") > 0) restless++;
+    }
+    check(restless === 0, `a wrecked cottage comes to rest${restless ? ` (${restless} of 3 did not)` : ""}`);
+
     game.start(1, true);
     settle(game);
     let fired = 0;

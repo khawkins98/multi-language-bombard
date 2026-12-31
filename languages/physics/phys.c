@@ -4,10 +4,12 @@
 #include <stdlib.h>
 
 #define MAX_SLOTS 6000
+#define MAX_WELDS 4000
 static b3WorldId world;
 static b3BodyId ground, body[MAX_SLOTS];
 static uint8_t live[MAX_SLOTS], shot[MAX_SLOTS];
-static int slots, broken;
+static b3JointId weld[MAX_WELDS];
+static int slots, welds, broken;
 
 // Box3D needs more alignment than malloc promises, so keep the raw pointer in front of each block.
 static void* alloc_aligned(size_t size, int32_t align) {
@@ -28,7 +30,7 @@ static int add(b3BodyId b, int is_shot) {
 void phys_reset(void) {
     static int ready;
     if (ready) b3DestroyWorld(world); else b3SetAllocator(alloc_aligned, free_aligned);
-    ready = 1; slots = broken = 0;
+    ready = 1; slots = welds = broken = 0;
     b3WorldDef wd = b3DefaultWorldDef(); world = b3CreateWorld(&wd);
     b3BodyDef bd = b3DefaultBodyDef(); bd.position = (b3Pos){0, -1, 0}; ground = b3CreateBody(world, &bd);
     b3BoxHull h = b3MakeBoxHull(150, 1, 150); b3ShapeDef sd = b3DefaultShapeDef();
@@ -71,8 +73,6 @@ int phys_ball(float x, float y, float z, float vx, float vy, float vz, float rad
     return add(b, 1);
 }
 
-void phys_remove(int slot) { if (live[slot]) { b3DestroyBody(body[slot]); live[slot] = 0; } }
-
 void phys_weld(int a, int b, float x, float y, float z, float force, float torque) {
     b3WeldJointDef d = b3DefaultWeldJointDef(); b3Pos p = {x, y, z};
     d.base.bodyIdA = a < 0 ? ground : body[a]; d.base.bodyIdB = b < 0 ? ground : body[b];
@@ -81,7 +81,7 @@ void phys_weld(int a, int b, float x, float y, float z, float force, float torqu
     d.base.localFrameA.q = b3Conjugate(b3Body_GetRotation(d.base.bodyIdA));
     d.base.localFrameB.q = b3Conjugate(b3Body_GetRotation(d.base.bodyIdB));
     d.base.forceThreshold = force; d.base.torqueThreshold = torque;
-    b3CreateWeldJoint(world, &d);
+    if (welds < MAX_WELDS) weld[welds++] = b3CreateWeldJoint(world, &d);
 }
 
 void phys_blast(float x, float y, float z, float radius, float impulse) {
@@ -90,11 +90,27 @@ void phys_blast(float x, float y, float z, float radius, float impulse) {
     b3World_Explode(world, &e);
 }
 
+void phys_remove(int slot) { if (live[slot]) { b3DestroyBody(body[slot]); live[slot] = 0; } }
+
+static void snap(b3JointId j) { b3DestroyJoint(j, true); broken++; }
+
 void phys_step(void) {
     b3World_Step(world, 1.0f / 60.0f, 4);
     b3JointEvents e = b3World_GetJointEvents(world);
-    for (int i = 0; i < e.count; i++)
-        if (b3Joint_IsValid(e.jointEvents[i].jointId)) { b3DestroyJoint(e.jointEvents[i].jointId, true); broken++; }
+    for (int i = 0; i < e.count; i++) if (b3Joint_IsValid(e.jointEvents[i].jointId)) snap(e.jointEvents[i].jointId);
+    // Box3D sends no event for a joint it solves in its overflow set, which happens when one post holds many boards
+    // (b3SolveJoints_Overflow, commit 804557e). Such a joint would never break, so check the rest here.
+    int kept = 0;
+    for (int i = 0; i < welds; i++) {
+        b3JointId j = weld[i];
+        if (!b3Joint_IsValid(j)) continue;
+        if (b3Length(b3Joint_GetConstraintForce(j)) >= b3Joint_GetForceThreshold(j)
+            || b3Length(b3Joint_GetConstraintTorque(j)) >= b3Joint_GetTorqueThreshold(j)) snap(j);
+        else weld[kept++] = j;
+    }
+    welds = kept;
+    // Whatever rolls off the edge would fall for ever and never count as still.
+    for (int i = 0; i < slots; i++) if (live[i] && b3Body_GetPosition(body[i]).y < -20) phys_remove(i);
 }
 
 static int slot_of(b3ShapeId s) {

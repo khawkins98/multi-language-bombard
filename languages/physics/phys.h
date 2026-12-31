@@ -15,6 +15,7 @@ void phys_remove(int slot);
 // Slot -1 is the ground. The joint breaks when its load passes either limit.
 void phys_weld(int a, int b, float x, float y, float z, float force, float torque);
 void phys_blast(float x, float y, float z, float radius, float impulse);
+// One 1/60 second step. Breaks overloaded joints, and drops anything 20 m below the ground.
 void phys_step(void);
 
 // Up to count hits by a shot, six floats each: x, y, z, speed, slot of the shot, 1 for a part or 0 for the ground.
