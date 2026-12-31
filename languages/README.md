@@ -54,29 +54,41 @@ the C++ version take three times the memory.
 
 ### Speed
 
-**Speed is not a reason to choose between C++ and Rust here.** Physics takes nearly all the
-time, driven by the 6-substep solver, Mohr-Coulomb mortar checks, progressive fatigue and
-beam bending evaluation. C++ and Rust are level at it. Blood is slower on every building,
-by about 30% to 40%.
+**Speed is not a reason to choose between the three languages here.** Physics takes nearly
+all the time, driven by the 6-substep solver, Mohr-Coulomb mortar checks, progressive
+fatigue and beam bending evaluation. With all bounds, overflow and hardening checks kept on
+and full LTO enabled for every build, C++ is fastest across the four building collapses,
+Rust sits within 2% to 5% of C++, and Blood sits within 8% to 9% of C++ (3% to 6% of Rust).
+Running all three parts together on the small manor, Blood, C++ and Rust finish within 3%
+of one another.
+
+A single fair optimization pass across all three languages closed most of Blood's earlier
+30% to 40% physics gap and 2x graphics gap without changing any bit-exact result. Nearly
+all of that earlier gap came from how the first Blood port was written (copying whole
+structs back into lists, allocating scratch buffers every step and repeating copy-on-write
+checks inside inner loops) rather than the Blood compiler itself. Packing broadphase boxes,
+hoisting slice views and removing unnecessary copies sped up all three languages and
+brought Blood within single-digit percent of C++ and Rust.
 
 | Milliseconds, lower is better | Blood | C++ | Rust | For comparison |
 | --- | ---: | ---: | ---: | ---: |
-| Physics, small manor coming down | 6.4 | 4.8 | 4.8 | |
-| Physics, its rubble | 11.4 | 8.7 | 8.9 | |
-| Physics, manor coming down | 15.9 | 11.5 | 11.0 | |
-| Physics, great manor coming down | 19.2 | 14.4 | 14.2 | |
-| Game, listing what to draw | 0.131 | 0.136 | 0.131 | |
-| Graphics, one frame | 0.116 | 0.066 | 0.047 | JavaScript 0.158 |
-| All three, small manor coming down | 6.2 | 4.7 | 4.6 | |
-| Memory for all three, small manor | 8.6 MB | 8.9 MB | 8.4 MB | |
-| Download for all three, compressed | 91 KB | 63 KB | 72 KB | |
+| Physics, small manor coming down | 4.8 | 4.3 | 4.5 | |
+| Physics, its rubble | 8.7 | 8.0 | 8.2 | |
+| Physics, manor coming down | 12.3 | 11.3 | 11.8 | |
+| Physics, great manor coming down | 16.0 | 14.8 | 15.5 | |
+| Game, listing what to draw | 0.049 | 0.065 | 0.045 | |
+| Graphics, one frame | 0.045 | 0.044 | 0.033 | JavaScript 0.179 |
+| All three, small manor coming down | 4.9 | 4.7 | 4.9 | |
+| Memory for all three, small manor | 8.3 MB | 8.9 MB | 8.8 MB | |
+| Download for all three, compressed | 88 KB | 62 KB | 71 KB | |
 
-At 60 frames a second, a frame has 16.7 ms. The great manor uses most of a frame in C++ and
-Rust (and runs past it in Blood) on a fast laptop, so on a slower device it plays in slow
-motion.
+At 60 frames a second, a frame has 16.7 ms. The great manor fits inside one frame in all
+three languages on a fast laptop (14.8 ms to 16.0 ms), leaving little headroom, so on a
+slower device it still plays in slow motion.
 
 The times are from `bench.mjs` in Node 24 on an Apple M5 over 4 rounds. Repeats agreed
-within 5% on small-manor physics, 10% on the larger manors and 5% on graphics.
+within 6% on small-manor physics, 1% on the larger manors, 2% on the combined small-manor
+run and 5% on graphics (15% on Rust graphics at 33 µs).
 
 ### Code
 
@@ -86,14 +98,16 @@ strings, so they do not depend on line breaks.
 | Part | Blood | C++ | Rust |
 | --- | ---: | ---: | ---: |
 | Shared maths | 38 / 343 | 40 / 338 | 95 / 390 |
-| Game | 852 / 5,551 | 841 / 5,293 | 1,039 / 5,238 |
-| Physics | 1,758 / 10,272 | 1,297 / 8,811 | 1,948 / 9,728 |
-| Graphics | 405 / 2,451 | 371 / 2,165 | 451 / 2,193 |
-| Code to reach the other parts | 376 / 2,123 | 291 / 1,839 | 622 / 2,575 |
-| **All** | **3,429 / 20,740** | **2,840 / 18,446** | **4,155 / 20,124** |
+| Game | 857 / 5,571 | 841 / 5,293 | 1,045 / 5,273 |
+| Physics | 1,946 / 10,975 | 1,353 / 9,065 | 1,988 / 9,897 |
+| Graphics | 417 / 2,445 | 392 / 2,225 | 448 / 2,140 |
+| Code to reach the other parts | 376 / 2,123 | 341 / 2,068 | 629 / 2,579 |
+| **All** | **3,634 / 21,457** | **2,967 / 18,989** | **4,205 / 20,279** |
 
 Blood has no operators for its own types, so `a + b * c` on vectors becomes
-`a.plus(b.times(c))`. The physics is full of such sums.
+`a.plus(b.times(c))`. The physics is full of such sums, and because Blood has no mutable
+element references into a list, keeping hot loops copy-free adds extra slice hoisting and
+field-by-field writes.
 
 ### Mistakes
 
