@@ -2,7 +2,8 @@ namespace bombard
 
 // The graphics module written in Blood. The contract is in ../../CONTRACT.md.
 priv const SHADOW_SIZE: i32 = 2048
-priv const THING: u64 = 14
+priv const THING: u64 = 19
+priv const INST: u64 = 20
 priv const CUBE_CORNERS: i32 = 36
 priv const RINGS: i32 = 12
 priv const SIDES: i32 = 18
@@ -20,14 +21,6 @@ priv const TINTS: [[f32; 3]; 9] = [
     [1.25, 1.0, 0.35],
     [1.0, 1.0, 1.0],
     [0.8, 0.9, 1.1],
-]
-
-priv const HEAT: [[f32; 3]; 5] = [
-    [0.16, 0.28, 0.62],
-    [0.45, 0.68, 0.82],
-    [0.98, 0.9, 0.6],
-    [0.96, 0.55, 0.25],
-    [0.78, 0.1, 0.12],
 ]
 
 priv fn least(a: f32, b: f32) -> f32 { if a < b { a } else { b } }
@@ -196,7 +189,7 @@ priv fn Graphics.init(mut g: Graphics) needs { Gl } {
     Gl.vertex_attrib_pointer(0, 3, FLOAT, 0, 24, 0)
     Gl.enable_vertex_attrib_array(1)
     Gl.vertex_attrib_pointer(1, 3, FLOAT, 0, 24, 12)
-    for slot in 2i32..6 {
+    for slot in 2i32..8 {
         Gl.enable_vertex_attrib_array(slot)
         Gl.vertex_attrib_divisor(slot, 1)
     }
@@ -204,12 +197,14 @@ priv fn Graphics.init(mut g: Graphics) needs { Gl } {
 
 priv fn draw_batch(first: i32, count: i32, from: i32, n: i32) needs { Gl } {
     if n == 0 { return }
-    let stride = THING.to_i32() * 4
+    let stride = INST.to_i32() * 4
     let start = from * stride
     Gl.vertex_attrib_pointer(2, 3, FLOAT, 0, stride, start)
     Gl.vertex_attrib_pointer(3, 4, FLOAT, 0, stride, start + 12)
     Gl.vertex_attrib_pointer(4, 3, FLOAT, 0, stride, start + 28)
     Gl.vertex_attrib_pointer(5, 4, FLOAT, 0, stride, start + 40)
+    Gl.vertex_attrib_pointer(6, 3, FLOAT, 0, stride, start + 56)
+    Gl.vertex_attrib_pointer(7, 3, FLOAT, 0, stride, start + 68)
     Gl.draw_arrays_instanced(TRIANGLES, first, count, n)
 }
 
@@ -217,19 +212,14 @@ priv fn Graphics.put(mut g: Graphics, to: u64, from: u64, paint: [f32; 3]) {
     for i in 0u64..10 { g.list[to + i] = g.input[from + i] }
     let shade = g.input[from + 10]
     let kind = g.input[from + 12].to_i32()
-    let stress = g.input[from + 13]
-    if stress >= 0.0 {
-        let t = least(stress, 1.0).sqrt() * 4.0
-        let k = if t >= 3.0 { 3u64 } else { t.to_u64() }
-        let f = t - k.to_f32()
-        for c in 0u64..3 { g.list[to + 10 + c] = HEAT[k][c] + (HEAT[k + 1][c] - HEAT[k][c]) * f }
-    } else if kind == LOOK_SHOT {
+    if kind == LOOK_SHOT {
         for c in 0u64..3 { g.list[to + 10 + c] = shade * 0.15 + paint[c] * 0.85 }
     } else {
         let ti = if kind >= 0 && kind < 9 { kind.to_u64() } else { 0u64 }
         for c in 0u64..3 { g.list[to + 10 + c] = TINTS[ti][c] * shade }
     }
     g.list[to + 13] = if kind == LOOK_GLASS { GLASS_ALPHA } else { 1.0 }
+    for c in 0u64..6 { g.list[to + 14 + c] = g.input[from + 13 + c] }
 }
 
 priv fn Graphics.frame(mut g: Graphics, count: i32, width: i32, height: i32) needs { GfxIo, Gl } {
@@ -294,13 +284,13 @@ priv fn Graphics.frame(mut g: Graphics, count: i32, width: i32, height: i32) nee
     }
 
     let total = g.g0.len() + g.g1.len() + g.g2.len() + g.g3.len() + g.glass.len()
-    while g.list.len() < total * THING { g.list.push(0.0) }
+    while g.list.len() < total * INST { g.list.push(0.0) }
     let to: u64 = 0
-    for j in 0u64..g.g0.len() { g.put(to * THING, 12 + g.g0[j] * THING, paint); to += 1 }
-    for j in 0u64..g.g1.len() { g.put(to * THING, 12 + g.g1[j] * THING, paint); to += 1 }
-    for j in 0u64..g.g2.len() { g.put(to * THING, 12 + g.g2[j] * THING, paint); to += 1 }
-    for j in 0u64..g.g3.len() { g.put(to * THING, 12 + g.g3[j] * THING, paint); to += 1 }
-    for j in 0u64..g.glass.len() { g.put(to * THING, 12 + g.glass[j].idx * THING, paint); to += 1 }
+    for j in 0u64..g.g0.len() { g.put(to * INST, 12 + g.g0[j] * THING, paint); to += 1 }
+    for j in 0u64..g.g1.len() { g.put(to * INST, 12 + g.g1[j] * THING, paint); to += 1 }
+    for j in 0u64..g.g2.len() { g.put(to * INST, 12 + g.g2[j] * THING, paint); to += 1 }
+    for j in 0u64..g.g3.len() { g.put(to * INST, 12 + g.g3[j] * THING, paint); to += 1 }
+    for j in 0u64..g.glass.len() { g.put(to * INST, 12 + g.glass[j].idx * THING, paint); to += 1 }
 
     let hidden_boxes = g.g0.len().to_i32()
     let boxes = g.g1.len().to_i32()
@@ -312,10 +302,10 @@ priv fn Graphics.frame(mut g: Graphics, count: i32, width: i32, height: i32) nee
 
     Gl.bind_vertex_array(g.vao)
     Gl.bind_buffer(ARRAY_BUFFER, g.instances)
-    let need = (total * THING * 4).to_i32()
+    let need = (total * INST * 4).to_i32()
     if need > g.room { g.room = need }
     Gl.buffer_alloc(ARRAY_BUFFER, g.room, DYNAMIC_DRAW)
-    if total > 0 { Gl.buffer_sub_data(ARRAY_BUFFER, 0, g.list[0..total * THING]) }
+    if total > 0 { Gl.buffer_sub_data(ARRAY_BUFFER, 0, g.list[0..total * INST]) }
 
     Gl.active_texture(TEXTURE0)
     Gl.bind_texture(TEXTURE_2D, 0)

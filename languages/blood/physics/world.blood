@@ -2,8 +2,8 @@ namespace bombard
 
 // The parts, who is near whom, and who sleeps.
 pub const STEP: f32 = 1.0 / 60.0
-pub const SUBSTEPS: u64 = 4
-pub const SUB: f32 = STEP / 4.0
+pub const SUBSTEPS: u64 = 6
+pub const SUB: f32 = STEP / 6.0
 pub const PER_SUB: f32 = 1.0 / SUB
 pub const MARGIN: f32 = 0.008
 
@@ -36,6 +36,10 @@ pub struct Body {
     island: u64 = 0,
     load: f32 = 0.0,
     strain: f32 = 0.0,
+    face_load: [f32; 6] = [0.0; 6],
+    face_strain: [f32; 6] = [0.0; 6],
+    peak_force: f32 = 0.0,
+    peak_along: f32 = 0.0,
     axes: Axes = Axes {},
     low: Vec3 = Vec3 {},
     high: Vec3 = Vec3 {},
@@ -74,6 +78,7 @@ pub struct Joint {
     b: u64 = 0,
     at_a: Vec3 = Vec3 {},
     at_b: Vec3 = Vec3 {},
+    normal_b: Vec3 = Vec3 {},
     rest: Quat = Quat {},
     force: f32 = 0.0,
     torque: f32 = 0.0,
@@ -266,11 +271,23 @@ pub fn World.join(mut w: World, a: u64, b: u64, at: Vec3, force: f32, torque: f3
     assert(w.joints.len() < MAX_JOINTS && w.is_live(a) && w.is_live(b))
     let p = w.bodies[a]
     let q = w.bodies[b]
+    let at_b = q.axes.to_local(at.minus(q.at))
+    let ux = at_b.x.abs() / most(q.half.x, 1.0e-4)
+    let uy = at_b.y.abs() / most(q.half.y, 1.0e-4)
+    let uz = at_b.z.abs() / most(q.half.z, 1.0e-4)
+    let normal_b = if uy >= ux && uy >= uz {
+        v3(0.0, if at_b.y < 0.0 { 1.0 } else { -1.0 }, 0.0)
+    } else if ux >= uz {
+        v3(if at_b.x < 0.0 { 1.0 } else { -1.0 }, 0.0, 0.0)
+    } else {
+        v3(0.0, 0.0, if at_b.z < 0.0 { 1.0 } else { -1.0 })
+    }
     w.joints.push(Joint {
         a,
         b,
         at_a: p.axes.to_local(at.minus(p.at)),
-        at_b: q.axes.to_local(at.minus(q.at)),
+        at_b,
+        normal_b,
         rest: mul_quat(reversed_quat(p.turn), q.turn),
         force,
         torque,

@@ -175,12 +175,16 @@ pub fn phys_snapped(h: u64) -> i32 needs { Out } {
 @export("phys_crushed")
 pub fn phys_crushed(h: u64) -> i32 needs { Out } {
     std.hot.with_box_mut<Physics, i32>(h) { mut p =>
+        let n: i32 = 0
         for i in 1u64..p.world.bodies.len() {
-            if p.world.held || p.out.len() >= MAX_REPORTS { break }
+            if p.world.held || n.to_u64() >= MAX_REPORTS { break }
             let b = p.world.bodies[i]
-            if b.live && b.awake && b.strength > 0.0 && b.load > b.strength { p.out.push(slot_of(i)) }
+            if b.live && b.awake && b.strength > 0.0 && b.load > b.strength {
+                p.out.push(slot_of(i))
+                p.out.push(b.peak_along)
+                n += 1
+            }
         }
-        let n = p.out.len().to_i32()
         p.send(n)
     }
 }
@@ -206,13 +210,15 @@ pub fn phys_stress(h: u64) -> i32 needs { Out } {
     std.hot.with_box_mut<Physics, i32>(h) { mut p =>
         for i in 1u64..p.world.bodies.len() {
             let b = p.world.bodies[i]
-            let s: f32 = if !b.live {
-                0.0
-            } else {
-                let c: f32 = if b.strength > 0.0 { b.load / b.strength } else { 0.0 }
-                if c > b.strain { c } else { b.strain }
+            for k in 0u64..6 {
+                let s: f32 = if !b.live {
+                    0.0
+                } else {
+                    let c: f32 = if b.strength > 0.0 { b.face_load[k] / b.strength } else { 0.0 }
+                    if c > b.face_strain[k] { c } else { b.face_strain[k] }
+                }
+                p.out.push(s)
             }
-            p.out.push(s)
         }
         let n = p.world.bodies.len().to_i32() - 1
         p.send(n)

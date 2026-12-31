@@ -11,6 +11,17 @@ pub struct Hit { at: Vec3 = Vec3 {}, speed: f32 = 0.0, slot: f32 = 0.0, solid: f
 @repr(C) @derive(Copy)
 pub struct Knock { at: Vec3 = Vec3 {}, energy: f32 = 0.0, a: f32 = 0.0, b: f32 = 0.0 }
 
+/// A part whose load passed its strength, and where along its longest local axis to split it.
+@repr(C) @derive(Copy)
+pub struct Crushed { slot: f32 = 0.0, along: f32 = 0.0 }
+
+/// Local surface stress on the six faces of a part: -X, -Y, -Z, +X, +Y, +Z.
+@repr(C) @derive(Copy)
+pub struct Stress {
+    neg: Vec3 = Vec3 { x: NO_STRESS, y: NO_STRESS, z: NO_STRESS },
+    pos: Vec3 = Vec3 { x: NO_STRESS, y: NO_STRESS, z: NO_STRESS },
+}
+
 /// The physics module; see ../../CONTRACT.md.
 pub extern service Phys {
     fn reset() = "phys_reset"
@@ -25,9 +36,9 @@ pub extern service Phys {
     fn hits(mut out: [Hit]) -> i32 = "phys_hits"
     fn knocks(mut out: [Knock]) -> i32 = "phys_knocks"
     fn snapped(mut out: Vec3) -> i32 = "phys_snapped"
-    fn crushed(mut out: [f32]) -> i32 = "phys_crushed"
+    fn crushed(mut out: [Crushed]) -> i32 = "phys_crushed"
     fn poses(mut out: [Pose]) = "phys_poses"
-    fn stress(mut out: [f32]) = "phys_stress"
+    fn stress(mut out: [Stress]) = "phys_stress"
     fn ray(ax: f32, ay: f32, az: f32, bx: f32, by: f32, bz: f32, mut out: Vec3) -> i32 = "phys_ray"
     fn awake() -> i32 = "phys_awake"
     fn broken() -> i32 = "phys_broken"

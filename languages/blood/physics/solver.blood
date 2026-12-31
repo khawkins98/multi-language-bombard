@@ -1,22 +1,22 @@
 namespace bombard
 
 // Moves the awake parts by one step. Every joint and contact is a spring that is stiff but heavily damped, solved one
-// after another, four times a step.
+// after another, six times a step.
 priv const GRAVITY: f32 = 10.0
 priv const MOST_SPIN: f32 = 47.0
-priv const PUSH_OUT: f32 = 3.0
+priv const PUSH_OUT: f32 = 4.5
 priv const BOUNCE_SPEED: f32 = 1.0
 priv const SAME_PLACE: f32 = 0.0025
 priv const ROLLING: f32 = 0.05
 // The share of its speed a part loses in a second, roughly.
 priv const DRAG: f32 = 0.05
-priv const SPIN_DRAG: f32 = 0.6
+priv const SPIN_DRAG: f32 = 1.0
 // Metres a second. Slower parts count as still.
-priv const STILL_SPEED: f32 = 0.05
+priv const STILL_SPEED: f32 = 0.06
 priv const LIMP_FORCE: f32 = 8.0
 
 priv fn softness(hertz: f32, damping: f32) -> Softness {
-    let omega = std.f32.TAU * hertz
+    let omega: f32 = 6.2831853 * hertz
     let a1 = 2.0 * damping + SUB * omega
     let a2 = SUB * omega * a1
     let a3 = 1.0 / (1.0 + a2)
@@ -102,8 +102,8 @@ pub fn World.touch(mut w: World, a: u64, b: u64, old: Option<Touch>, m: Manifold
 }
 
 priv fn World.prepare_joints(mut w: World) {
-    let strong = softness(50.0, 5.0)
-    let weak = softness(20.0, 5.0)
+    let strong = softness(75.0, 4.0)
+    let weak = softness(35.0, 4.0)
     let limp = softness(1.0, 1.0)
     w.rows.clear()
     for i in 0u64..w.joints.len() {
@@ -258,7 +258,7 @@ priv fn World.solve_joints(mut w: World, biased: bool) {
 }
 
 priv fn World.solve_contacts(mut w: World, biased: bool) {
-    let contact = softness(30.0, 10.0)
+    let contact = softness(60.0, 5.0)
     for idx in 0u64..w.contacts.len() {
         let c = w.contacts[idx]
         let sa = w.shift[c.a]
@@ -328,17 +328,54 @@ priv fn World.bounce(mut w: World) {
     }
 }
 
+priv fn Body.deposit_load(mut p: Body, out_world: Vec3, lp: Vec3, force: f32) {
+    let out = p.axes.to_local(out_world)
+    if out.x < 0.0 { p.face_load[0] += force * (-out.x) } else { p.face_load[3] += force * out.x }
+    if out.y < 0.0 { p.face_load[1] += force * (-out.y) } else { p.face_load[4] += force * out.y }
+    if out.z < 0.0 { p.face_load[2] += force * (-out.z) } else { p.face_load[5] += force * out.z }
+    let (lp_along, half_along) = if p.half.x >= p.half.y && p.half.x >= p.half.z {
+        (lp.x, p.half.x)
+    } else if p.half.y >= p.half.z {
+        (lp.y, p.half.y)
+    } else {
+        (lp.z, p.half.z)
+    }
+    if force > p.peak_force {
+        p.peak_force = force
+        p.peak_along = std.f32.clamp(lp_along / most(half_along, 1.0e-4), -0.6, 0.6)
+    }
+}
+
+priv fn Body.deposit_strain(mut p: Body, at: Vec3, part: f32) {
+    let ux = std.f32.clamp(at.x / most(p.half.x, 1.0e-4), -1.0, 1.0)
+    let uy = std.f32.clamp(at.y / most(p.half.y, 1.0e-4), -1.0, 1.0)
+    let uz = std.f32.clamp(at.z / most(p.half.z, 1.0e-4), -1.0, 1.0)
+    p.face_strain[0] = most(p.face_strain[0], part * most(-ux, 0.0))
+    p.face_strain[1] = most(p.face_strain[1], part * most(-uy, 0.0))
+    p.face_strain[2] = most(p.face_strain[2], part * most(-uz, 0.0))
+    p.face_strain[3] = most(p.face_strain[3], part * most(ux, 0.0))
+    p.face_strain[4] = most(p.face_strain[4], part * most(uy, 0.0))
+    p.face_strain[5] = most(p.face_strain[5], part * most(uz, 0.0))
+    p.strain = most(p.strain, part)
+}
+
 pub fn World.finish(mut w: World) {
     for idx in 0u64..w.awake_list.len() {
         let i = w.awake_list[idx]
         w.bodies[i].load = 0.0
         w.bodies[i].strain = 0.0
+        w.bodies[i].face_load = [0.0; 6]
+        w.bodies[i].face_strain = [0.0; 6]
+        w.bodies[i].peak_force = 0.0
+        w.bodies[i].peak_along = 0.0
     }
     w.touches.clear()
     for idx in 0u64..w.contacts.len() {
         let c = w.contacts[idx]
         let t = Touch { a: c.a, b: c.b, count: c.count, axis: c.axis, slide: [c.slide[0].impulse, c.slide[1].impulse], twist: c.twist }
         let pressed: f32 = 0.0
+        let share = 1.0 / c.count.to_f32()
+        let mid_b = Vec3 {}
         let fastest: f32 = 0.0
         let hardest = c.first
         for i in 0u64..c.count {
@@ -347,6 +384,7 @@ pub fn World.finish(mut w: World) {
             t.place[i] = c.place[i]
             t.push[i] = p.row.impulse
             pressed += p.total
+            mid_b = mid_b.plus(c.place[i].times(share))
             if p.total > 0.0 && p.speed < fastest {
                 fastest = p.speed
                 hardest = k
@@ -357,8 +395,19 @@ pub fn World.finish(mut w: World) {
             let b = w.bodies[c.b]
             w.meetings.push(Meeting { place: b.at.plus(b.axes.mul_vec(c.place[hardest - c.first])), speed: -fastest, a: c.a, b: c.b })
         }
+        let force = pressed * (1.0 / STEP)
+        let mid_w = w.bodies[c.b].at.plus(w.bodies[c.b].axes.mul_vec(mid_b))
         w.bodies[c.a].load += pressed * (0.5 / STEP)
         w.bodies[c.b].load += pressed * (0.5 / STEP)
+        if c.a > 0 {
+            let ba = w.bodies[c.a]
+            let lp_a = ba.axes.to_local(mid_w.minus(ba.at))
+            ba.deposit_load(c.normal, lp_a, force)
+            w.bodies[c.a] = ba
+        }
+        let bb = w.bodies[c.b]
+        bb.deposit_load(c.normal.neg(), mid_b, force)
+        w.bodies[c.b] = bb
         for bi in [c.a, c.b] {
             if !w.bodies[bi].ball { continue }
             let m = w.motion[bi]
@@ -398,7 +447,14 @@ pub fn World.check_joints(mut w: World) {
         j.push = r.push
         j.twist = r.twist
         j.stop = r.stop
-        let pull = vlen(r.push) * PER_SUB / if j.limp { j.force * LIMP_FORCE } else { j.force }
+        let f = r.push.times(PER_SUB)
+        let n = w.bodies[j.b].axes.mul_vec(j.normal_b)
+        let f_n = f.dot(n)
+        let compression = most(f_n, 0.0)
+        let tension = most(-f_n, 0.0)
+        let shear = vlen(f.minus(n.times(f_n)))
+        let force_limit = if j.limp { j.force * LIMP_FORCE } else { j.force }
+        let pull = most(most(tension / force_limit, shear / (force_limit * 0.85)), compression / (force_limit * 1.25))
         let bend: f32 = if j.limp { 0.0 } else { vlen(r.twist) * PER_SUB / j.torque }
         let part = most(pull, bend)
         if w.held {
@@ -418,8 +474,14 @@ pub fn World.check_joints(mut w: World) {
             }
         }
         w.joints[r.joint] = j
-        w.bodies[j.a].strain = most(w.bodies[j.a].strain, part)
-        w.bodies[j.b].strain = most(w.bodies[j.b].strain, part)
+        if j.a > 0 {
+            let ba = w.bodies[j.a]
+            ba.deposit_strain(j.at_a, part)
+            w.bodies[j.a] = ba
+        }
+        let bb = w.bodies[j.b]
+        bb.deposit_strain(j.at_b, part)
+        w.bodies[j.b] = bb
     }
     if lost {
         w.joints.retain { j => j.force != 0.0 }

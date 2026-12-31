@@ -3,7 +3,7 @@ namespace bombard
 /// Lists what the graphics module should draw. Nothing in this file changes the game.
 pub struct DrawingList {
     things: Vec<Thing> = []
-    stress: Vec<f32> = []
+    stress: Vec<Stress> = []
 }
 
 /// The camera looks at where a shot is after this much flat distance.
@@ -40,16 +40,26 @@ pub fn DrawingList.draw(mut l: DrawingList, g: Game, show_stress: bool) needs { 
     l.things.clear()
     l.things.push(Thing { at: v3(0.0, -1.0, 0.0), half: v3(150.0, 1.0, 150.0), shade: 0.66, look: Look.Ground.number() })
     l.put_cannon(g)
-    l.stress = Vec.filled(g.parts.len(), NO_STRESS)
+    l.stress = Vec.filled(g.parts.len(), Stress {})
     if show_stress { Phys.stress(mut l.stress) }
     for i in 0..g.parts.len() {
         let part = g.parts[i]
         if !part.live { continue }
         let pose = g.poses[i]
         let shape = if part.material is .Shot(_) { BALL } else { BOX }
-        l.things.push(Thing { at: pose.at, turn: pose.turn, half: part.half, shade: part.shade, shape, look: part.look.number(), stress: l.stress[i] })
+        let st = l.stress[i]
+        l.things.push(Thing {
+            at: pose.at,
+            turn: pose.turn,
+            half: part.half,
+            shade: part.shade,
+            shape,
+            look: part.look.number(),
+            stress_neg: st.neg,
+            stress_pos: st.pos,
+        })
     }
-    let eye = v3(EYE.x, EYE.y + g.kick * 0.04, EYE.z + g.kick * 0.12)
+    let eye = v3(g.eye.x - sin(g.yaw) * (g.kick * 0.12), g.eye.y + g.kick * 0.04, g.eye.z + cos(g.yaw) * (g.kick * 0.12))
     let target = g.flight(LOOK_RANGE / (g.picked.spec().speed * cos(g.pitch)))
     Gfx.frame(l.things, Camera { eye, direction: target.minus(eye).unit() })
 }
