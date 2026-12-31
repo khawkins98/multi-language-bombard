@@ -248,15 +248,22 @@ async function setPaneCount(count) {
         if (count < panes.length) {
             while (panes.length > count) disposePane(panes.pop());
         } else {
+            const p0 = primary();
+            const recentSteps = p0.recent.reduce((sum, t) => sum + t.steps, 0) || 1;
+            const stepMs = ((mean(p0.recent, "physics") + mean(p0.recent, "game")) * p0.recent.length) / recentSteps;
+            const canCatchUp = (count - panes.length) * steps * stepMs < PATIENCE;
             const used = panes.map((p) => p.chosen);
             while (panes.length < count) {
                 const stack = nextDistinctStack(used);
                 used.push(stack);
                 const pane = await createPane(panes.length, stack, false);
                 panes.push(pane);
-                await catchUp(pane.game);
-                pane.settling = pane.game.read("phase") === PHASE.settling;
+                if (canCatchUp) {
+                    await catchUp(pane.game);
+                    pane.settling = pane.game.read("phase") === PHASE.settling;
+                }
             }
+            if (!canCatchUp) again();
         }
         syncStageLayout();
         showChoices();
@@ -527,6 +534,7 @@ const ready = () => panes.length > 0 && !swapping;
 
 let drag = null;
 stage.addEventListener("pointerdown", (e) => {
+    if (e.target.closest(".pane-hud")) return;
     if (!ready()) return;
     if (e.button === 2) {
         e.preventDefault();
@@ -548,6 +556,7 @@ for (const type of ["pointerup", "pointercancel"]) stage.addEventListener(type, 
 
 let wheelAccum = 0, lastWheel = 0;
 stage.addEventListener("wheel", (e) => {
+    if (e.target.closest(".pane-hud")) return;
     if (!ready() || $("compare").open) return;
     e.preventDefault();
     if (e.deltaY === 0) return;
@@ -662,6 +671,7 @@ const kb = (n) => (n === null ? "" : `${Math.round(n / 1000)} KB`);
 const row = (name, note, cells) => element("tr", {}, element("th", { scope: "row" }, name, element("span", {}, note)), ...cells.map((text) => element("td", {}, text)));
 
 async function openCompare() {
+    keys.clear();
     $("compare").showModal();
     const langs = PARTS.game;
     const [games, phys, gfx] = await Promise.all([
