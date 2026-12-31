@@ -20,6 +20,11 @@ void phys_step(void);
 
 // Up to count hits by a shot, six floats each: x, y, z, speed, slot of the shot, 1 for a part or 0 for the ground.
 int phys_hits(float* out, size_t count);
+// Up to count of the hardest knocks in the last step, hardest first, six floats each: x, y, z, energy in joules,
+// then the two slots, with -1 for the ground in the second.
+int phys_knocks(float* out, size_t count);
+// How many joints broke in the last step. Writes where the last of them was.
+int phys_snapped(float* out, size_t len);
 // Up to count slots, seven floats each: x, y, z, then the rotation x, y, z, w. Removed slots are left alone.
 void phys_poses(float* out, size_t count);
 // Writes the first point hit between a and b. Returns 0 when the way is clear.

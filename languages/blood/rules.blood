@@ -197,7 +197,7 @@ pub fn Game.pick(mut g: Game, kind: ShotKind) needs { Phys } {
     g.move_ring()
 }
 
-pub fn Game.fire(mut g: Game) -> bool needs { Phys } {
+pub fn Game.fire(mut g: Game) -> bool needs { Phys, Speaker } {
     let ready = g.phase == Phase.Playing && g.reload == 0 && g.shots_left > 0
     if !ready || (g.picked == ShotKind.Bomb && g.bombs_left == 0) { return false }
     let s = g.picked.spec()
@@ -207,6 +207,7 @@ pub fn Game.fire(mut g: Game) -> bool needs { Phys } {
     g.parts.push(Part { half: v3(s.radius, s.radius, s.radius), mass: 0.0, shade: s.shade, material: .Shot(g.picked), live: true, spent: false })
     g.reload = RELOAD_STEPS
     g.kick = 1.0
+    play(.Fire, 1000000.0, p)
     if !g.free_play {
         g.shots_left -= 1
         if g.picked == ShotKind.Bomb { g.bombs_left -= 1 }
@@ -219,8 +220,9 @@ pub fn Game.fire(mut g: Game) -> bool needs { Phys } {
 // ---------------------------------------------------------------- damage
 
 /// Swaps each stone block near a point for four smaller chunks.
-fn Game.crack(mut g: Game, at: Vec3, radius: f32) needs { Phys } {
+fn Game.crack(mut g: Game, at: Vec3, radius: f32) needs { Phys, Speaker } {
     let count = g.parts.len()
+    let before = g.cracked
     for i in 0..count {
         let part = g.parts[i]
         if !part.live || part.material != Material.Stone { continue }
@@ -238,9 +240,10 @@ fn Game.crack(mut g: Game, at: Vec3, radius: f32) needs { Phys } {
         g.parts[i].live = false
         g.cracked += 1
     }
+    if g.cracked > before { play(.Crack, 20000.0 * (g.cracked - before).to_f32(), at) }
 }
 
-fn Game.take_hits(mut g: Game) needs { Phys } {
+fn Game.take_hits(mut g: Game) needs { Phys, Speaker } {
     let n = Phys.hits(mut g.hits).to_u64()
     for i in 0..n {
         let hit = g.hits[i]
@@ -262,7 +265,7 @@ fn Game.take_hits(mut g: Game) needs { Phys } {
     }
 }
 
-fn Game.burn_fuses(mut g: Game) needs { Phys } {
+fn Game.burn_fuses(mut g: Game) needs { Phys, Speaker } {
     for i in 0..g.fuses.len() {
         g.fuses[i].left -= 1
         if g.fuses[i].left > 0 { continue }
@@ -270,6 +273,7 @@ fn Game.burn_fuses(mut g: Game) needs { Phys } {
         let at = g.poses[slot].at
         g.crack(at, ShotKind.Bomb.spec().crack)
         Phys.blast(at.x, at.y, at.z, BLAST_RADIUS, BLAST_IMPULSE)
+        play(.Blast, 5000000.0, at)
         Phys.remove(slot.to_i32())
         g.parts[slot].live = false
     }
@@ -291,8 +295,9 @@ fn Game.standing(g: Game) -> f32 {
 pub fn Game.stars(g: Game) -> u32 { if g.score >= 0.85 { 3 } else if g.score >= 0.7 { 2 } else if g.score >= 0.5 { 1 } else { 0 } }
 
 /// One tick of the rules, after the physics has moved everything.
-pub fn Game.tick(mut g: Game) needs { Phys } {
+pub fn Game.tick(mut g: Game) needs { Phys, Speaker } {
     g.read_poses()
+    g.make_sounds()
     g.take_hits()
     g.burn_fuses()
     g.read_poses()

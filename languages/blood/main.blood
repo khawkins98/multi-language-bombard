@@ -13,7 +13,7 @@ pub fn game_start(h: u64, level: i32, free_play: i32) needs { Phys } {
 pub fn game_physics(_h: u64) needs { Phys } { Phys.step() }
 
 @export("game_rules")
-pub fn game_rules(h: u64) needs { Phys } {
+pub fn game_rules(h: u64) needs { Phys, Speaker } {
     std.hot.with_box_mut<Game, ()>(h) { mut g => g.tick() }
 }
 
@@ -38,7 +38,7 @@ pub fn game_pick(h: u64, shot: i32) needs { Phys } {
 }
 
 @export("game_fire")
-pub fn game_fire(h: u64) -> i32 needs { Phys } {
+pub fn game_fire(h: u64) -> i32 needs { Phys, Speaker } {
     std.hot.with_box_mut<Game, i32>(h) { mut g => if g.fire() { 1 } else { 0 } }
 }
 

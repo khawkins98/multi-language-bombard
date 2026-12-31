@@ -41,6 +41,7 @@ Pointers are into WebAssembly memory. `len` counts floats.
 | `gl_begin_shadow(light, len)` | The sun's 4 by 4 matrix, by columns |
 | `gl_begin_main(view, len, light, len, eye_and_sun, len)` | Camera matrix, sun matrix, eye position and sun direction |
 | `gl_draw(first, count, from_instance, instances)` | Draws part of the mesh many times |
+| `snd_play(sound, energy, x, y, z)` | Something to hear, how hard in joules, and where |
 
 ## The rules
 
@@ -63,5 +64,9 @@ Pointers are into WebAssembly memory. `len` counts floats.
 - **Score.** 1 minus the mass times height still standing, compared with the start.
   A part below the ground counts as zero.
   One star at 0.5, two at 0.7, three at 0.85.
-- **Order of one tick.** Read poses, take hits, burn fuses, read poses, recoil, reload,
+- **Sounds.** 0 fire, 1 timber, 2 stone, 3 ground, 4 bounce, 5 snap, 6 crack, 7 blast.
+  Each tick plays the four hardest knocks of 20 J or more, then one snap if joints broke.
+  For a knock, a bouncy ball wins over stone, and stone over timber; anything else is
+  ground.
+- **Order of one tick.** Read poses, make sounds, take hits, burn fuses, read poses, recoil, reload,
   score, phase, landing ring. The order of floating-point sums matters too.

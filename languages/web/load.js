@@ -3,14 +3,16 @@
 export const LANGUAGES = ["blood", "cpp", "rust"];
 export const LEVELS = ["Cottage", "Footbridge", "Watchtower", "Siege"];
 export const SHOTS = ["Iron ball", "Boulder", "Bomb", "Bouncy ball"];
+export const SOUNDS = ["fire", "timber", "stone", "ground", "bounce", "snap", "crack", "blast"];
 export const PHASE = { settling: 0, playing: 1, ending: 2, finished: 3 };
 const READ = ["phase", "score", "stars", "shots", "bombs", "reload", "parts", "moving", "broken", "cracked", "ringX", "ringY"];
 
 /**
  * Starts a game from wasm bytes or a compiled module. `gl` receives the drawing calls, with typed arrays in place of pointers.
  * The arrays are views into wasm memory: use them before returning, and do not keep them.
+ * `play(sound, energy, x, y, z)` receives the sounds; `sound` is an index into SOUNDS.
  */
-export async function load(wasm, gl) {
+export async function load(wasm, gl, play = () => {}) {
     let memory;
     const floats = (ptr, len) => new Float32Array(memory.buffer, ptr >>> 0, len);
     const env = {
@@ -19,6 +21,7 @@ export async function load(wasm, gl) {
         gl_begin_shadow: (p, n) => gl.beginShadow(floats(p, n)),
         gl_begin_main: (v, vn, l, ln, e, en) => gl.beginMain(floats(v, vn), floats(l, ln), floats(e, en)),
         gl_draw: (first, count, from, instances) => gl.draw(first, count, from, instances),
+        snd_play: play,
         gl_now: () => performance.now(),
         emscripten_notify_memory_growth: () => {},
     };

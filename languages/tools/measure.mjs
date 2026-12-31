@@ -6,10 +6,10 @@
 import { readFile } from "node:fs/promises";
 
 const FILES = {
-    blood: { game: ["math", "levels", "rules", "draw"].map((f) => `blood/${f}.blood`), glue: ["blood/phys.blood", "blood/main.blood", "blood/package.blood"] },
-    cpp: { game: ["math.hpp", "game.hpp", "levels.cpp", "rules.cpp", "draw.hpp", "draw.cpp"].map((f) => `cpp/${f}`), glue: ["cpp/exports.cpp"] },
+    blood: { game: ["math", "levels", "rules", "sound", "draw"].map((f) => `blood/${f}.blood`), glue: ["blood/phys.blood", "blood/main.blood", "blood/package.blood"] },
+    cpp: { game: ["math.hpp", "game.hpp", "levels.cpp", "rules.cpp", "sound.cpp", "draw.hpp", "draw.cpp"].map((f) => `cpp/${f}`), glue: ["cpp/exports.cpp"] },
     rust: {
-        game: ["math", "levels", "rules", "draw"].map((f) => `rust/src/${f}.rs`),
+        game: ["math", "levels", "rules", "sound", "draw"].map((f) => `rust/src/${f}.rs`),
         glue: ["rust/src/phys.rs", "rust/src/lib.rs", "rust/src/alloc.rs", "rust/build.rs", "rust/Cargo.toml", "rust/.cargo/config.toml"],
     },
 };

@@ -131,6 +131,7 @@ bool Game::fire() {
     parts_.push_back({.half = {s.radius, s.radius, s.radius}, .shade = s.shade, .material = Material::Shot, .shot = picked_});
     reload_ = kReloadSteps;
     kick_ = 1;
+    play(Sound::Fire, 1000000.0f, p);
     if (!free_play_) {
         shots_left_--;
         if (picked_ == ShotKind::Bomb) bombs_left_--;
@@ -145,6 +146,7 @@ bool Game::fire() {
 // Swaps each stone block near a point for four smaller chunks.
 void Game::crack(Vec3 at, float radius) {
     const std::size_t count = parts_.size();
+    const std::uint32_t before = cracked_;
     for (std::size_t i = 0; i < count; i++) {
         // A copy, because adding chunks below can move the vector.
         const Part part = parts_[i];
@@ -162,6 +164,7 @@ void Game::crack(Vec3 at, float radius) {
         parts_[i].live = false;
         cracked_++;
     }
+    if (cracked_ > before) play(Sound::Crack, 20000.0f * static_cast<float>(cracked_ - before), at);
 }
 
 void Game::take_hits() {
@@ -193,6 +196,7 @@ void Game::burn_fuses() {
         const Vec3 at = poses_[fuse.slot].at;
         crack(at, spec(ShotKind::Bomb).crack);
         phys_blast(at.x, at.y, at.z, kBlastRadius, kBlastImpulse);
+        play(Sound::Blast, 5000000.0f, at);
         phys_remove(static_cast<int>(fuse.slot));
         parts_[fuse.slot].live = false;
     }
@@ -217,6 +221,7 @@ std::size_t Game::live_parts() const { return static_cast<std::size_t>(std::rang
 // One tick of the rules, after the physics has moved everything.
 void Game::tick() {
     read_poses();
+    make_sounds();
     take_hits();
     burn_fuses();
     read_poses();

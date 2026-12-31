@@ -9,7 +9,8 @@ static b3WorldId world;
 static b3BodyId ground, body[MAX_SLOTS];
 static uint8_t live[MAX_SLOTS], shot[MAX_SLOTS];
 static b3JointId weld[MAX_WELDS];
-static int slots, welds, broken;
+static int slots, welds, broken, snapped;
+static b3Pos snapped_at;
 
 // Box3D needs more alignment than malloc promises, so keep the raw pointer in front of each block.
 static void* alloc_aligned(size_t size, int32_t align) {
@@ -30,7 +31,7 @@ static int add(b3BodyId b, int is_shot) {
 void phys_reset(void) {
     static int ready;
     if (ready) b3DestroyWorld(world); else b3SetAllocator(alloc_aligned, free_aligned);
-    ready = 1; slots = welds = broken = 0;
+    ready = 1; slots = welds = broken = snapped = 0;
     b3WorldDef wd = b3DefaultWorldDef(); world = b3CreateWorld(&wd);
     b3BodyDef bd = b3DefaultBodyDef(); bd.position = (b3Pos){0, -1, 0}; ground = b3CreateBody(world, &bd);
     b3BoxHull h = b3MakeBoxHull(150, 1, 150); b3ShapeDef sd = b3DefaultShapeDef();
@@ -41,7 +42,7 @@ static int add_box(b3BodyDef* bd, float hx, float hy, float hz, float density, f
     bd->type = b3_dynamicBody;
     b3BodyId b = b3CreateBody(world, bd);
     b3BoxHull h = b3MakeBoxHull(hx, hy, hz); b3ShapeDef sd = b3DefaultShapeDef();
-    sd.density = density; sd.baseMaterial.friction = friction;
+    sd.density = density; sd.baseMaterial.friction = friction; sd.enableHitEvents = true;
     b3CreateHullShape(b, &sd, &h.base);
     return add(b, 0);
 }
@@ -92,10 +93,13 @@ void phys_blast(float x, float y, float z, float radius, float impulse) {
 
 void phys_remove(int slot) { if (live[slot]) { b3DestroyBody(body[slot]); live[slot] = 0; } }
 
-static void snap(b3JointId j) { b3DestroyJoint(j, true); broken++; }
+static void snap(b3JointId j) {
+    snapped_at = b3Body_GetWorldPoint(b3Joint_GetBodyB(j), b3Joint_GetLocalFrameB(j).p);
+    b3DestroyJoint(j, true); broken++; snapped++;
+}
 
 void phys_step(void) {
-    b3World_Step(world, 1.0f / 60.0f, 4);
+    b3World_Step(world, 1.0f / 60.0f, 4); snapped = 0;
     b3JointEvents e = b3World_GetJointEvents(world);
     for (int i = 0; i < e.count; i++) if (b3Joint_IsValid(e.jointEvents[i].jointId)) snap(e.jointEvents[i].jointId);
     // Box3D sends no event for a joint it solves in its overflow set, which happens when one post holds many boards
@@ -128,6 +132,32 @@ int phys_hits(float* out, size_t count) {
         o[4] = (float)(a_shot ? a : b); o[5] = (a_shot ? b : a) >= 0;
     }
     return n;
+}
+
+int phys_knocks(float* out, size_t count) {
+    b3ContactEvents c = b3World_GetContactEvents(world); size_t n = 0;
+    for (int i = 0; i < c.hitCount; i++) {
+        b3ContactHitEvent* h = c.hitEvents + i; int a = slot_of(h->shapeIdA), b = slot_of(h->shapeIdB);
+        if (a < 0) { a = b; b = -1; }
+        if (a < 0 || !live[a]) continue;
+        float m = b3Body_GetMass(body[a]);
+        if (b >= 0 && live[b]) { float o = b3Body_GetMass(body[b]); m = m * o / (m + o); }
+        float energy = 0.5f * m * h->approachSpeed * h->approachSpeed;
+        // Slide the softer ones down one place. The softest drops out when the list is full.
+        size_t k = n;
+        while (k > 0 && out[(k - 1) * 6 + 3] < energy) k--;
+        if (k >= count) continue;
+        if (n < count) n++;
+        for (size_t j = n * 6 - 1; j >= (k + 1) * 6; j--) out[j] = out[j - 6];
+        float* o = out + k * 6;
+        o[0] = h->point.x; o[1] = h->point.y; o[2] = h->point.z; o[3] = energy; o[4] = (float)a; o[5] = (float)b;
+    }
+    return (int)n;
+}
+
+int phys_snapped(float* out, size_t len) {
+    if (len >= 3) { out[0] = snapped_at.x; out[1] = snapped_at.y; out[2] = snapped_at.z; }
+    return snapped;
 }
 
 void phys_poses(float* out, size_t count) {

@@ -2,6 +2,7 @@
 import { MEASURES, compare } from "./bench.js";
 import { createGl } from "./gl.js";
 import { LANGUAGES, LEVELS, PHASE, SHOTS, load } from "./load.js";
+import { createSpeaker, prepare } from "./sound.js";
 
 const $ = (id) => document.getElementById(id);
 const canvas = $("view");
@@ -29,6 +30,24 @@ let game = null, language = null, switching = false;
 let level = 0, endless = false, shot = 0;
 // Everything the player did since the level started, so another language can replay it.
 let steps = 0, log = [];
+
+// ---------------------------------------------------------------- sound
+
+let audio = null, speaker = null, settling = true;
+// Browsers allow sound only after a touch, click or key.
+function wakeSound() {
+    if (!$("sound").checked || !("AudioContext" in window)) return;
+    audio ??= new AudioContext();
+    speaker ??= createSpeaker(audio);
+    if (audio.state !== "running") audio.resume();
+}
+function play(...event) {
+    // Replaying the game in another language, and a level settling, are silent.
+    if (switching || !$("sound").checked || audio?.state !== "running" || settling) return;
+    speaker.play(...event);
+}
+for (const type of ["pointerdown", "pointerup", "keydown"]) addEventListener(type, wakeSound, { capture: true });
+$("sound").addEventListener("change", (e) => (e.target.checked ? wakeSound() : audio?.suspend()));
 
 // ---------------------------------------------------------------- loading and switching
 
@@ -79,7 +98,7 @@ async function switchTo(name) {
     document.body.dataset.running = name;
     for (const b of $("languages").children) b.setAttribute("aria-pressed", b.dataset.language === name);
     const { module } = await fetchLanguage(name);
-    const next = await load(module, gl);
+    const next = await load(module, gl, play);
     if (game) {
         const target = steps, actions = log;
         let at = 0, i = 0, pause = performance.now();
@@ -128,7 +147,8 @@ function tick(now) {
     const passed = last ? now - last : STEP;
     last = now;
     const times = { frame: passed, physics: 0, rules: 0, draw: 0 };
-    if (game.read("phase") === PHASE.settling) {
+    settling = game.read("phase") === PHASE.settling;
+    if (settling) {
         for (let i = 0; i < 5 && game.read("phase") === PHASE.settling; i++) step();
         if (game.read("phase") !== PHASE.settling) say("");
         carry = 0;
@@ -311,8 +331,9 @@ try {
     say("Loading");
     await switchTo("blood");
     requestAnimationFrame(frame);
-    window.bombard = { act: (...a) => act(...a), state: () => game.state(), language: () => language, busy: () => switching, steps: () => steps };
+    window.bombard = { act: (...a) => act(...a), state: () => game.state(), language: () => language, busy: () => switching, steps: () => steps, audio: () => audio?.state };
     for (const name of LANGUAGES) await fetchLanguage(name); // So that switching is instant.
+    await prepare();
 } catch (e) {
     fail(e);
 }

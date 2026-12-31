@@ -6,6 +6,7 @@ mod levels;
 mod math;
 mod phys;
 mod rules;
+mod sound;
 
 use draw::Renderer;
 use levels::Level;

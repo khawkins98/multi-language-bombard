@@ -5,7 +5,7 @@ import { Worker, isMainThread, parentPort, workerData } from "node:worker_thread
 import { LANGUAGES, LEVELS, PHASE, SHOTS, load } from "../web/load.js";
 import { PLAYS } from "../web/plays.js";
 
-// FNV-1a over the raw bits of every float the game hands to the page.
+// FNV-1a over the raw bits of everything the game hands to the page, drawn or played.
 function recorder() {
     let hash = 0x811c9dc5;
     const add = (n) => (hash = Math.imul(hash ^ n, 0x01000193) >>> 0);
@@ -21,7 +21,8 @@ function recorder() {
         beginMain: (...all) => all.forEach(floats),
         draw: (...all) => all.forEach(add),
     };
-    return { gl, value: () => hash };
+    const play = (sound, ...floats32) => (add(sound), floats(Float32Array.from(floats32)));
+    return { gl, play, value: () => hash };
 }
 
 const step = (game) => (game.physics(), game.rules());
@@ -30,7 +31,7 @@ const settle = (game) => { while (game.read("phase") === PHASE.settling) step(ga
 // Plays one scripted game and keeps the hash after every step.
 async function trace(wasm, play) {
     const rec = recorder();
-    const game = await load(wasm, rec.gl);
+    const game = await load(wasm, rec.gl, rec.play);
     game.start(play.level);
     const hashes = [rec.value()];
     for (let i = 0; i < play.steps; i++) {

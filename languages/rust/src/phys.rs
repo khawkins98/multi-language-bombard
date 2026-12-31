@@ -14,6 +14,8 @@ unsafe extern "C" {
     fn phys_blast(x: f32, y: f32, z: f32, radius: f32, impulse: f32);
     fn phys_step();
     fn phys_hits(out: *mut Hit, count: usize) -> i32;
+    fn phys_knocks(out: *mut Knock, count: usize) -> i32;
+    fn phys_snapped(out: *mut f32, len: usize) -> i32;
     fn phys_poses(out: *mut Pose, count: usize);
     fn phys_ray(ax: f32, ay: f32, az: f32, bx: f32, by: f32, bz: f32, out: *mut f32, len: usize) -> i32;
     fn phys_awake() -> i32;
@@ -52,6 +54,22 @@ impl Hit {
     /// Whether the shot hit a part rather than the ground.
     pub fn solid(&self) -> bool {
         self.solid != 0.0
+    }
+}
+
+/// Two things meeting. The second slot is -1 when it is the ground.
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+pub struct Knock {
+    pub at: Vec3,
+    pub energy: f32,
+    a: f32,
+    b: f32,
+}
+
+impl Knock {
+    pub fn slots(&self) -> (Slot, Option<Slot>) {
+        (self.a as Slot, (self.b >= 0.0).then_some(self.b as Slot))
     }
 }
 
@@ -97,6 +115,19 @@ pub fn step() {
 pub fn hits(out: &mut [Hit]) -> &[Hit] {
     let n = unsafe { phys_hits(out.as_mut_ptr(), out.len()) };
     &out[..n as usize]
+}
+
+/// The hardest knocks in the last step, hardest first.
+pub fn knocks(out: &mut [Knock]) -> &[Knock] {
+    let n = unsafe { phys_knocks(out.as_mut_ptr(), out.len()) };
+    &out[..n as usize]
+}
+
+/// How many joints broke in the last step, and where the last of them was.
+pub fn snapped() -> Option<(i32, Vec3)> {
+    let mut p = [0.0; 3];
+    let count = unsafe { phys_snapped(p.as_mut_ptr(), p.len()) };
+    (count > 0).then(|| (count, v3(p[0], p[1], p[2])))
 }
 
 pub fn poses(out: &mut [Pose]) {

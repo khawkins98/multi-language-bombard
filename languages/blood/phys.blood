@@ -7,6 +7,10 @@ pub struct Pose { at: Vec3, turn: Quat }
 @repr(C) @derive(Copy)
 pub struct Hit { at: Vec3, speed: f32, slot: f32, solid: f32 }
 
+/// Two things meeting. `b` is -1 when the other one is the ground.
+@repr(C) @derive(Copy)
+pub struct Knock { at: Vec3, energy: f32, a: f32, b: f32 }
+
 /// The shared physics layer; see physics/phys.h.
 pub extern service Phys {
     fn reset() = "phys_reset"
@@ -18,6 +22,8 @@ pub extern service Phys {
     fn blast(x: f32, y: f32, z: f32, radius: f32, impulse: f32) = "phys_blast"
     fn step() = "phys_step"
     fn hits(mut out: [Hit]) -> i32 = "phys_hits"
+    fn knocks(mut out: [Knock]) -> i32 = "phys_knocks"
+    fn snapped(mut out: [f32]) -> i32 = "phys_snapped"
     fn poses(mut out: [Pose]) = "phys_poses"
     fn ray(ax: f32, ay: f32, az: f32, bx: f32, by: f32, bz: f32, mut out: [f32]) -> i32 = "phys_ray"
     fn awake() -> i32 = "phys_awake"

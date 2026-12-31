@@ -3,6 +3,7 @@
 use crate::levels::Level;
 use crate::math::{Vec3, v3};
 use crate::phys::{self, Hit, Pose, Slot};
+use crate::sound::{Sound, play};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Material {
@@ -239,6 +240,7 @@ impl Game {
         });
         self.reload = RELOAD_STEPS;
         self.kick = 1.0;
+        play(Sound::Fire, 1000000.0, self.muzzle());
         if !self.free_play {
             self.shots_left -= 1;
             if self.picked == ShotKind::Bomb {
@@ -254,6 +256,7 @@ impl Game {
 
     /// Swaps each stone block near a point for four smaller chunks.
     fn crack(&mut self, at: Vec3, radius: f32) {
+        let before = self.cracked;
         for slot in 0..self.parts.len() {
             let part = self.parts[slot];
             if !part.live || part.material != Material::Stone {
@@ -272,6 +275,9 @@ impl Game {
             phys::remove(slot);
             self.parts[slot].live = false;
             self.cracked += 1;
+        }
+        if self.cracked > before {
+            play(Sound::Crack, 20000.0 * (self.cracked - before) as f32, at);
         }
     }
 
@@ -309,6 +315,7 @@ impl Game {
             let at = self.poses[slot].at;
             self.crack(at, ShotKind::Bomb.spec().crack);
             phys::blast(at, BLAST_RADIUS, BLAST_IMPULSE);
+            play(Sound::Blast, 5000000.0, at);
             phys::remove(slot);
             self.parts[slot].live = false;
         }
@@ -339,6 +346,7 @@ impl Game {
     /// One tick of the rules, after the physics has moved everything.
     pub fn tick(&mut self) {
         self.read_poses();
+        self.make_sounds();
         self.take_hits();
         self.burn_fuses();
         self.read_poses();

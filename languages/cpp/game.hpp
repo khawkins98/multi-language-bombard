@@ -7,6 +7,7 @@
 
 enum class Material : std::uint8_t { Timber, Stone, Cart, Rubble, Shot };
 enum class ShotKind : std::uint8_t { IronBall, Boulder, Bomb, Bouncy };
+enum class Sound : std::uint8_t { Fire, Timber, Stone, Ground, Bounce, Snap, Crack, Blast };
 enum class Level : std::uint8_t { Cottage, Footbridge, Watchtower, Siege };
 
 struct ShotSpec {
@@ -15,6 +16,7 @@ struct ShotSpec {
 
 ShotSpec spec(ShotKind kind);
 std::uint32_t shots_in(Level level);
+void play(Sound sound, float energy, Vec3 at);
 
 struct Part {
     Vec3 half;
@@ -84,6 +86,7 @@ private:
     void take_hits();
     void burn_fuses();
     void crack(Vec3 at, float radius);
+    void make_sounds() const;
 
     std::vector<Part> parts_;
     std::vector<Pose> poses_;
