@@ -37,6 +37,7 @@ one home; link to it instead of repeating it.
 | How the game plays, how it is built and the order of work | [docs/design.md](docs/design.md) |
 | Dated engine research and measurements | [docs/research.md](docs/research.md) |
 | Running and changing the Blood, C++ and Rust versions, and how they compare | [languages/README.md](languages/README.md) |
+| Dated language scorecard, evidence and rerun steps | [languages/EVALUATION.md](languages/EVALUATION.md) |
 | What every version must do | [languages/CONTRACT.md](languages/CONTRACT.md) |
 
 Describe how things work now, and replace stale guidance instead of adding history
