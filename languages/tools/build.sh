@@ -20,7 +20,7 @@ build_blood() {
     rm -rf "$at"; mkdir -p "$at" "$cache"
     cp blood/package.blood blood/math.blood "blood/$1/"*.blood "$at/"
     (cd "$at" && HOME="$cache" BLOOD_CC="$LLVM/clang" BLOOD_WASM_LD="$LLVM/wasm-ld" \
-        "$TOOLS/blood/blood" build bombard.main --target wasm32-unknown-unknown --emit cdylib -o "$at/out.wasm")
+        "$TOOLS/blood/blood" build bombard.main --release --opt 3 --lto full --target wasm32-unknown-unknown --emit cdylib -o "$at/out.wasm")
     optimise "$at/out.wasm" "dist/$1-blood.wasm"
 }
 
