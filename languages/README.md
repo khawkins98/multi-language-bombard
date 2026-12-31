@@ -52,43 +52,48 @@ every push to `main`, or when someone starts it by hand.
 many small lists makes the JavaScript graphics take twice as long. One build setting makes
 the C++ version take three times the memory.
 
+### Scorecard and verdict (2026-12-31)
+
+After a fair optimization pass with bounds and overflow checks kept on in every build, all
+three compiled stacks finish within 3% of one another on the full small manor (`4.73 ms`
+C++, `4.85 ms` Rust, `4.86 ms` Blood on Apple M5). Overall fit for Bombard's full game,
+scored out of 10 from measured evidence in this repository:
+
+- **Rust 1.94 (9.2 / 10):** 9.5 performance, 8.5 developer ergonomics, 9.5 AI ergonomics.
+  Fastest graphics (`32.6 µs`) and game draw (`44.9 µs`), within 2% to 5% of C++ on
+  isolated physics, zero `unsafe` and the strongest compiler and lint safety net.
+- **C++23 / Emscripten 5.0.7 (8.3 / 10):** 9.5 performance, 7.5 developer ergonomics,
+  8.0 AI ergonomics. Fastest isolated physics, shortest code (`2,967` lines) and smallest
+  compressed WebAssembly (`62 KB`), but safety depends on manual hardening flags and
+  static checking missed a latent vector reallocation hazard.
+- **Blood 0.0.28 (7.0 / 10):** 8.5 performance, 6.0 developer ergonomics, 6.5 AI
+  ergonomics. Within 3% of C++ full-stack and 2.6x faster on graphics (`44.7 µs`) once
+  hot-loop copies and per-step allocations are removed, at the cost of extra slice
+  hoisting (`+188` physics lines) and larger WebAssembly (`88 KB`).
+
+**Blood maturity caveat:** Blood is still pre-1.0 (`0.0.28`), lacks `&mut T` element
+borrows, `Vec::resize`/`fill` and mature IDE tooling, and changes weekly. Treat these
+scores as a dated snapshot that will be rerun in a few months as Blood evolves.
+
+See [EVALUATION.md](EVALUATION.md) for the full scorecard justification, before-and-after
+benchmark tables, iPhone 13 mini Safari notes, WebAssembly disassembly and the
+step-by-step rerun methodology.
+
 ### Speed
 
 **Speed is not a reason to choose between the three languages here.** Physics takes nearly
 all the time, driven by the 6-substep solver, Mohr-Coulomb mortar checks, progressive
-fatigue and beam bending evaluation. With all bounds, overflow and hardening checks kept on
-and full LTO enabled for every build, C++ is fastest across the four building collapses,
-Rust sits within 2% to 5% of C++, and Blood sits within 8% to 9% of C++ (3% to 6% of Rust).
-Running all three parts together on the small manor, Blood, C++ and Rust finish within 3%
-of one another.
+fatigue and beam bending evaluation. Nearly all of Blood's earlier 30% to 40% physics gap
+and 2x graphics gap came from how the first Blood port was written (whole-struct write-backs,
+per-step buffer allocations and bare `Vec` copy-on-write checks) rather than the compiler.
 
-A single fair optimization pass across all three languages closed most of Blood's earlier
-30% to 40% physics gap and 2x graphics gap without changing any bit-exact result. Nearly
-all of that earlier gap came from how the first Blood port was written (copying whole
-structs back into lists, allocating scratch buffers every step and repeating copy-on-write
-checks inside inner loops) rather than the Blood compiler itself. Packing broadphase boxes,
-hoisting slice views and removing unnecessary copies sped up all three languages and
-brought Blood within single-digit percent of C++ and Rust.
-
-| Milliseconds, lower is better | Blood | C++ | Rust | For comparison |
-| --- | ---: | ---: | ---: | ---: |
-| Physics, small manor coming down | 4.8 | 4.3 | 4.5 | |
-| Physics, its rubble | 8.7 | 8.0 | 8.2 | |
-| Physics, manor coming down | 12.3 | 11.3 | 11.8 | |
-| Physics, great manor coming down | 16.0 | 14.8 | 15.5 | |
-| Game, listing what to draw | 0.049 | 0.065 | 0.045 | |
-| Graphics, one frame | 0.045 | 0.044 | 0.033 | JavaScript 0.179 |
-| All three, small manor coming down | 4.9 | 4.7 | 4.9 | |
-| Memory for all three, small manor | 8.3 MB | 8.9 MB | 8.8 MB | |
-| Download for all three, compressed | 88 KB | 62 KB | 71 KB | |
-
-At 60 frames a second, a frame has 16.7 ms. The great manor fits inside one frame in all
-three languages on a fast laptop (14.8 ms to 16.0 ms), leaving little headroom, so on a
-slower device it still plays in slow motion.
-
-The times are from `bench.mjs` in Node 24 on an Apple M5 over 4 rounds. Repeats agreed
-within 6% on small-manor physics, 1% on the larger manors, 2% on the combined small-manor
-run and 5% on graphics (15% on Rust graphics at 33 µs).
+On an Apple M5 in Node 24 (`bench.mjs`, 4 rounds uncontested), C++ leads isolated physics
+by a narrow margin, Rust sits within 2% to 5% of C++, and Blood sits within 8% to 9% of
+C++ (3% to 6% of Rust). At 60 frames a second (16.7 ms per frame), the great manor now
+fits inside one frame in all three languages on a fast laptop (`14.8` to `16.0 ms`),
+though slower devices still play it in slow motion. See
+[before-and-after timings](EVALUATION.md#before-and-after-timings) for every measurement,
+memory figure and compressed download size.
 
 ### Code
 
@@ -133,8 +138,10 @@ has little to read beyond its own guide, so an upgrade may need code changes.
 
 - The same hands wrote all three versions, and know C++ and Rust far better than Blood.
 - The physics was written in C++ first and then carried over, so it suits C++ best.
-- The times come from one Apple M5 Mac. No phone has been timed; the page has a button that
-  times everything on the device you open it on.
+- The Node times come from one Apple M5 Mac. Pre-optimization play on an iPhone 13 mini
+  in Safari matched the earlier ~30% gap; post-optimization phone timings have not been
+  run yet (see [on-device browser observation](EVALUATION.md#on-device-browser-observation)).
+  The page's **Compare** button times everything on the device you open it on.
 - The graphics times leave out WebGL, which is the same for all. The programs that run on
   the graphics card are shared as well, because they are written in GLSL.
 - JavaScript stays as a lightweight graphics baseline in `web/graphics.js`. It needs no
