@@ -62,7 +62,7 @@ int Game::add_part(Vec3 at, Vec3 half, float tilt, Material material) {
 
 void Game::read_poses() {
     poses_.resize(parts_.size());
-    phys_poses(reinterpret_cast<float*>(poses_.data()), poses_.size() * 7);
+    phys_poses(reinterpret_cast<float*>(poses_.data()), poses_.size());
 }
 
 // ---------------------------------------------------------------- aiming
@@ -165,7 +165,7 @@ void Game::crack(Vec3 at, float radius) {
 
 void Game::take_hits() {
     std::array<Hit, 64> buffer;
-    const int n = phys_hits(reinterpret_cast<float*>(buffer.data()), buffer.size() * 6);
+    const int n = phys_hits(reinterpret_cast<float*>(buffer.data()), buffer.size());
     for (const Hit& hit : std::span(buffer).first(static_cast<std::size_t>(n))) {
         const auto slot = static_cast<std::size_t>(hit.slot);
         Part& shot = parts_[slot];

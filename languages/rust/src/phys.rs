@@ -13,8 +13,8 @@ unsafe extern "C" {
     fn phys_weld(a: i32, b: i32, x: f32, y: f32, z: f32, force: f32, torque: f32);
     fn phys_blast(x: f32, y: f32, z: f32, radius: f32, impulse: f32);
     fn phys_step();
-    fn phys_hits(out: *mut f32, len: usize) -> i32;
-    fn phys_poses(out: *mut f32, len: usize);
+    fn phys_hits(out: *mut Hit, count: usize) -> i32;
+    fn phys_poses(out: *mut Pose, count: usize);
     fn phys_ray(ax: f32, ay: f32, az: f32, bx: f32, by: f32, bz: f32, out: *mut f32, len: usize) -> i32;
     fn phys_awake() -> i32;
     fn phys_broken() -> i32;
@@ -26,6 +26,7 @@ unsafe extern "C" {
 /// A part's place in the physics world, which is also its index in the game.
 pub type Slot = usize;
 
+/// Where a part is. The C layer fills in whole records, so the layout must stay as seven floats.
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
 pub struct Pose {
@@ -53,9 +54,6 @@ impl Hit {
         self.solid != 0.0
     }
 }
-
-const POSE_FLOATS: usize = size_of::<Pose>() / size_of::<f32>();
-const HIT_FLOATS: usize = size_of::<Hit>() / size_of::<f32>();
 
 // The C layer turns a full world into -1.
 fn new_slot(slot: i32) -> Option<Slot> {
@@ -97,14 +95,12 @@ pub fn step() {
 }
 
 pub fn hits(out: &mut [Hit]) -> &[Hit] {
-    // Safe because Hit is repr(C) and holds only floats.
-    let n = unsafe { phys_hits(out.as_mut_ptr().cast(), out.len() * HIT_FLOATS) };
+    let n = unsafe { phys_hits(out.as_mut_ptr(), out.len()) };
     &out[..n as usize]
 }
 
 pub fn poses(out: &mut [Pose]) {
-    // Safe because Pose is repr(C) and holds only floats.
-    unsafe { phys_poses(out.as_mut_ptr().cast(), out.len() * POSE_FLOATS) }
+    unsafe { phys_poses(out.as_mut_ptr(), out.len()) }
 }
 
 /// The first point hit on the way from `a` to `b`.

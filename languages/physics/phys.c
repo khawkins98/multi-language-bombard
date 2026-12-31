@@ -101,9 +101,9 @@ static int slot_of(b3ShapeId s) {
     return b3Shape_IsValid(s) ? (int)(intptr_t)b3Body_GetUserData(b3Shape_GetBody(s)) - 1 : -1;
 }
 
-int phys_hits(float* out, size_t len) {
+int phys_hits(float* out, size_t count) {
     b3ContactEvents c = b3World_GetContactEvents(world); int n = 0;
-    for (int i = 0; i < c.hitCount && (size_t)(n + 1) * 6 <= len; i++) {
+    for (int i = 0; i < c.hitCount && (size_t)n < count; i++) {
         b3ContactHitEvent* h = c.hitEvents + i; int a = slot_of(h->shapeIdA), b = slot_of(h->shapeIdB);
         int a_shot = a >= 0 && shot[a], b_shot = b >= 0 && shot[b];
         if (a_shot == b_shot) continue;
@@ -114,8 +114,8 @@ int phys_hits(float* out, size_t len) {
     return n;
 }
 
-void phys_poses(float* out, size_t len) {
-    for (int i = 0; i < slots && (size_t)(i + 1) * 7 <= len; i++) {
+void phys_poses(float* out, size_t count) {
+    for (int i = 0; i < slots && (size_t)i < count; i++) {
         if (!live[i]) continue;
         b3Pos p = b3Body_GetPosition(body[i]); b3Quat q = b3Body_GetRotation(body[i]); float* o = out + i * 7;
         o[0] = p.x; o[1] = p.y; o[2] = p.z; o[3] = q.v.x; o[4] = q.v.y; o[5] = q.v.z; o[6] = q.s;

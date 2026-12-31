@@ -8,7 +8,7 @@ use std::f32::consts::{PI, TAU};
 mod gl {
     unsafe extern "C" {
         fn gl_mesh(data: *const f32, len: usize);
-        fn gl_instances(data: *const f32, len: usize);
+        fn gl_instances(data: *const super::Instance, count: usize);
         fn gl_begin_shadow(light: *const f32, len: usize);
         fn gl_begin_main(view: *const f32, view_len: usize, light: *const f32, light_len: usize, eye_and_sun: *const f32, len: usize);
         fn gl_draw(first: i32, count: i32, from_instance: i32, instances: i32);
@@ -19,8 +19,7 @@ mod gl {
     }
 
     pub fn instances(data: &[super::Instance]) {
-        // Safe because Instance is repr(C) and holds only floats.
-        unsafe { gl_instances(data.as_ptr().cast(), size_of_val(data) / size_of::<f32>()) }
+        unsafe { gl_instances(data.as_ptr(), data.len()) }
     }
 
     pub fn begin_shadow(light: &[f32]) {

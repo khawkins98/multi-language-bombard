@@ -32,12 +32,12 @@ aiming, damage, scoring, camera, and the list of things to draw.
 
 ## Functions the page supplies
 
-Pointers are into WebAssembly memory. Lengths count floats.
+Pointers are into WebAssembly memory. `len` counts floats.
 
 | Function | Data |
 | --- | --- |
 | `gl_mesh(ptr, len)` | Six floats per corner, position then normal: a unit cube (36 corners), then a unit sphere |
-| `gl_instances(ptr, len)` | Eleven floats per object: position, rotation, half size, shade. Boxes first, then balls |
+| `gl_instances(ptr, count)` | Eleven floats for each of `count` objects: position, rotation, half size, shade. Boxes first, then balls |
 | `gl_begin_shadow(light, len)` | The sun's 4 by 4 matrix, by columns |
 | `gl_begin_main(view, len, light, len, eye_and_sun, len)` | Camera matrix, sun matrix, eye position and sun direction |
 | `gl_draw(first, count, from_instance, instances)` | Draws part of the mesh many times |

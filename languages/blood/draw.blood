@@ -3,15 +3,18 @@ namespace bombard
 /// Turns the game into draw calls. Nothing in this file changes the game.
 pub extern service Gl {
     fn mesh(data: [f32]) = "gl_mesh"
-    fn instances(data: [f32]) = "gl_instances"
+    fn instances(data: [Instance]) = "gl_instances"
     fn begin_shadow(light: [f32]) = "gl_begin_shadow"
     fn begin_main(view: [f32], light: [f32], eye_and_sun: [f32]) = "gl_begin_main"
     fn draw(first: i32, count: i32, from_instance: i32, instances: i32) = "gl_draw"
 }
 
+@repr(C) @derive(Copy)
+pub struct Instance { at: Vec3, turn: Quat, half: Vec3, shade: f32 }
+
 pub struct Renderer {
-    boxes: Vec<f32>
-    balls: Vec<f32>
+    boxes: Vec<Instance>
+    balls: Vec<Instance>
     sphere_verts: i32
     ring_x: f32
     ring_y: f32
@@ -20,7 +23,6 @@ pub struct Renderer {
 const CUBE_VERTS: i32 = 36
 const RINGS: u64 = 12
 const SIDES: u64 = 18
-const STRIDE: u64 = 11
 /// The camera looks at where a shot is after this much flat distance.
 const LOOK_RANGE: f32 = 23.5
 
@@ -74,20 +76,6 @@ pub fn Renderer.new() -> Renderer needs { Phys, Gl } {
 
 // ---------------------------------------------------------------- instances
 
-fn put(mut out: Vec<f32>, at: Vec3, q: Quat, half: Vec3, shade: f32) {
-    out.push(at.x)
-    out.push(at.y)
-    out.push(at.z)
-    out.push(q.x)
-    out.push(q.y)
-    out.push(q.z)
-    out.push(q.w)
-    out.push(half.x)
-    out.push(half.y)
-    out.push(half.z)
-    out.push(shade)
-}
-
 /// Two boxes make an eight-sided barrel, with a breech and two wheels.
 fn Game.put_cannon(mut g: Game) needs { Phys } {
     let d = g.aim_dir()
@@ -103,28 +91,27 @@ fn Game.put_cannon(mut g: Game) needs { Phys } {
     let q45 = Quat { x: q.x * c + q.y * s, y: q.y * c - q.x * s, z: q.w * s + q.z * c, w: q.w * c - q.z * s }
     let mid = base.plus(d.times(0.8))
     let barrel = v3(0.17, 0.17, 1.1)
-    put(mut g.view.boxes, mid, q, barrel, 0.24)
-    put(mut g.view.boxes, mid, q45, barrel, 0.22)
-    put(mut g.view.balls, base.plus(d.times(-0.3)), q, v3(0.24, 0.24, 0.24), 0.2)
+    g.view.boxes.push(Instance { at: mid, turn: q, half: barrel, shade: 0.24 })
+    g.view.boxes.push(Instance { at: mid, turn: q45, half: barrel, shade: 0.22 })
+    g.view.balls.push(Instance { at: base.plus(d.times(-0.3)), turn: q, half: v3(0.24, 0.24, 0.24), shade: 0.2 })
     let side = v3(Phys.cos(g.yaw), 0.0, Phys.sin(g.yaw)).times(0.45)
     let axle = v3(base.x + d.x * 0.5, 0.6, base.z + d.z * 0.5)
     let upright = Quat { x: 0.0, y: sy, z: 0.0, w: cy }
     let wheel = v3(0.08, 0.6, 0.6)
-    put(mut g.view.balls, axle.plus(side), upright, wheel, 0.4)
-    put(mut g.view.balls, axle.minus(side), upright, wheel, 0.4)
+    g.view.balls.push(Instance { at: axle.plus(side), turn: upright, half: wheel, shade: 0.4 })
+    g.view.balls.push(Instance { at: axle.minus(side), turn: upright, half: wheel, shade: 0.4 })
 }
 
 fn Game.put_parts(mut g: Game) {
     for i in 0..g.parts.len() {
         let part = g.parts[i]
         if !part.live { continue }
-        let o = i * POSE
-        let q = Quat { x: g.poses[o + 3], y: g.poses[o + 4], z: g.poses[o + 5], w: g.poses[o + 6] }
-        let at = v3(g.poses[o], g.poses[o + 1], g.poses[o + 2])
+        let pose = g.poses[i]
+        let instance = Instance { at: pose.at, turn: pose.turn, half: part.half, shade: part.shade }
         if part.material is .Shot(_) {
-            put(mut g.view.balls, at, q, part.half, part.shade)
+            g.view.balls.push(instance)
         } else {
-            put(mut g.view.boxes, at, q, part.half, part.shade)
+            g.view.boxes.push(instance)
         }
     }
 }
@@ -132,12 +119,12 @@ fn Game.put_parts(mut g: Game) {
 pub fn Game.draw(mut g: Game, aspect: f32) needs { Phys, Gl } {
     g.view.boxes.clear()
     g.view.balls.clear()
-    put(mut g.view.boxes, v3(0.0, -1.0, 0.0), NO_TURN, v3(150.0, 1.0, 150.0), 0.66)
+    g.view.boxes.push(Instance { at: v3(0.0, -1.0, 0.0), turn: NO_TURN, half: v3(150.0, 1.0, 150.0), shade: 0.66 })
     g.put_cannon()
     g.put_parts()
-    let boxes = (g.view.boxes.len() / STRIDE).to_i32()
-    let balls = (g.view.balls.len() / STRIDE).to_i32()
-    for x in g.view.balls { g.view.boxes.push(x) }
+    let boxes = g.view.boxes.len().to_i32()
+    let balls = g.view.balls.len().to_i32()
+    g.view.boxes.append_copy(g.view.balls)
     Gl.instances(g.view.boxes)
 
     let sun = v3(0.45, 0.75, 0.5).unit()

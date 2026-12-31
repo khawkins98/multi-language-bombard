@@ -5,7 +5,7 @@
 
 extern "C" {
 void gl_mesh(const float* data, std::size_t len);
-void gl_instances(const float* data, std::size_t len);
+void gl_instances(const float* data, std::size_t count);
 void gl_begin_shadow(const float* light, std::size_t len);
 void gl_begin_main(const float* view, std::size_t view_len, const float* light, std::size_t light_len, const float* eye_and_sun, std::size_t len);
 void gl_draw(int first, int count, int from_instance, int instances);
@@ -106,7 +106,7 @@ void Renderer::draw(const Game& game, float aspect) {
     put_parts(game);
     const int boxes = static_cast<int>(boxes_.size()), balls = static_cast<int>(balls_.size());
     boxes_.insert(boxes_.end(), balls_.begin(), balls_.end());
-    gl_instances(&boxes_[0].at.x, boxes_.size() * 11);
+    gl_instances(&boxes_[0].at.x, boxes_.size());
 
     const auto draw_all = [&] {
         gl_draw(0, kCubeVerts, 0, boxes);

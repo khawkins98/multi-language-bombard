@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds every implementation into dist/. Usage: tools/build.sh [blood] [cpp] [rust]
+# Builds the whole site into dist/. Usage: tools/build.sh [blood] [cpp] [rust]
 set -eu
 cd "$(dirname "$0")/.."
 ROOT="$PWD"; TOOLS="$ROOT/../.tools"; EMSDK="${EMSDK:-$HOME/emsdk}"
@@ -49,3 +49,15 @@ build_rust() {
 pids=""
 for lang in ${*:-blood cpp rust}; do "build_$lang" & pids="$pids $!"; done
 for pid in $pids; do wait "$pid"; done
+
+cp web/* dist/
+RUST_DOC="$(rustc --print sysroot)/share/doc/rust"; EMSCRIPTEN="$EMSDK/upstream/emscripten"
+{
+    echo "Bombard's WebAssembly files contain parts of the software below."
+    for notice in "Box3D:$TOOLS/box3d/LICENSE" "Blood:$TOOLS/blood/LICENSE" "Blood, third parties:$TOOLS/blood/THIRD-PARTY-NOTICES.md" \
+        "Blood, Unicode data:$TOOLS/blood/UNICODE-LICENSE.txt" "Rust standard library, copyright the Rust Project contributors:$RUST_DOC/licenses/MIT.txt" \
+        "Emscripten:$EMSCRIPTEN/LICENSE" "musl C library, in the C++ version:$EMSCRIPTEN/system/lib/libc/musl/COPYRIGHT"; do
+        printf '\n\n======== %s\n\n' "${notice%%:*}"
+        cat "${notice#*:}"
+    done
+} > dist/notices.txt

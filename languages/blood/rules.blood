@@ -46,8 +46,8 @@ pub struct Fuse { slot: u64, left: u32 }
 
 pub struct Game {
     parts: Vec<Part>
-    poses: Vec<f32>
-    hits: Vec<f32>
+    poses: Vec<Pose>
+    hits: Vec<Hit>
     fuses: Vec<Fuse>
     phase: Phase
     free_play: bool
@@ -73,14 +73,13 @@ const FUSE_STEPS: u32 = 90
 const CRACK_SPEED: f32 = 10.0
 const BLAST_RADIUS: f32 = 4.0
 const BLAST_IMPULSE: f32 = 4000.0
-const POSE: u64 = 7
-const HIT: u64 = 6
+const NO_HIT: Hit = Hit { at: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, speed: 0.0, slot: 0.0, solid: 0.0 }
 
 pub fn Game.new(move view: Renderer) -> Game {
     Game {
         parts: []
         poses: []
-        hits: Vec.filled(64 * HIT, 0.0)
+        hits: Vec.filled(64, NO_HIT)
         fuses: []
         phase: .Finished
         free_play: false
@@ -135,11 +134,9 @@ pub fn Game.add_part(mut g: Game, x: f32, y: f32, z: f32, hx: f32, hy: f32, hz: 
 }
 
 fn Game.read_poses(mut g: Game) needs { Phys } {
-    while g.poses.len() < g.parts.len() * POSE { g.poses.push(0.0) }
+    while g.poses.len() < g.parts.len() { g.poses.push(Pose { at: v3(0.0, 0.0, 0.0), turn: NO_TURN }) }
     Phys.poses(mut g.poses)
 }
-
-pub fn Game.at(g: Game, slot: u64) -> Vec3 { v3(g.poses[slot * POSE], g.poses[slot * POSE + 1], g.poses[slot * POSE + 2]) }
 
 // ---------------------------------------------------------------- aiming
 
@@ -226,7 +223,7 @@ fn Game.crack(mut g: Game, at: Vec3, radius: f32) needs { Phys } {
     for i in 0..count {
         let part = g.parts[i]
         if !part.live || part.material != Material.Stone { continue }
-        let d = g.at(i).minus(at)
+        let d = g.poses[i].at.minus(at)
         if d.dot(d) > radius * radius { continue }
         let slot = i.to_i32()
         for j in 0..4 {
@@ -245,8 +242,8 @@ fn Game.crack(mut g: Game, at: Vec3, radius: f32) needs { Phys } {
 fn Game.take_hits(mut g: Game) needs { Phys } {
     let n = Phys.hits(mut g.hits).to_u64()
     for i in 0..n {
-        let h = i * HIT
-        let slot = g.hits[h + 4].to_u64()
+        let hit = g.hits[i]
+        let slot = hit.slot.to_u64()
         if g.parts[slot].spent { continue }
         let .Shot(kind) = g.parts[slot].material else { continue }
         match kind {
@@ -255,9 +252,9 @@ fn Game.take_hits(mut g: Game) needs { Phys } {
                 g.fuses.push(Fuse { slot: slot, left: FUSE_STEPS })
             }
             .IronBall | .Boulder => {
-                if g.hits[h + 5] == 0.0 || g.hits[h + 3] < CRACK_SPEED { continue }
+                if hit.solid == 0.0 || hit.speed < CRACK_SPEED { continue }
                 g.parts[slot].spent = true
-                g.crack(v3(g.hits[h], g.hits[h + 1], g.hits[h + 2]), kind.spec().crack)
+                g.crack(hit.at, kind.spec().crack)
             }
         }
     }
@@ -268,7 +265,7 @@ fn Game.burn_fuses(mut g: Game) needs { Phys } {
         g.fuses[i].left -= 1
         if g.fuses[i].left > 0 { continue }
         let slot = g.fuses[i].slot
-        let at = g.at(slot)
+        let at = g.poses[slot].at
         g.crack(at, ShotKind.Bomb.spec().crack)
         Phys.blast(at.x, at.y, at.z, BLAST_RADIUS, BLAST_IMPULSE)
         Phys.remove(slot.to_i32())
@@ -283,7 +280,7 @@ fn Game.burn_fuses(mut g: Game) needs { Phys } {
 fn Game.standing(g: Game) -> f32 {
     let total: f32 = 0.0
     for i in 0..g.parts.len() {
-        if g.parts[i].live { total += g.parts[i].mass * g.poses[i * POSE + 1] }
+        if g.parts[i].live { total += g.parts[i].mass * g.poses[i].at.y }
     }
     total
 }

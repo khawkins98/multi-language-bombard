@@ -17,10 +17,10 @@ void phys_weld(int a, int b, float x, float y, float z, float force, float torqu
 void phys_blast(float x, float y, float z, float radius, float impulse);
 void phys_step(void);
 
-// Six floats per hit by a shot: x, y, z, speed, slot of the shot, 1 for a part or 0 for the ground.
-int phys_hits(float* out, size_t len);
-// Seven floats per slot: x, y, z, then the rotation x, y, z, w. Removed slots are left alone.
-void phys_poses(float* out, size_t len);
+// Up to count hits by a shot, six floats each: x, y, z, speed, slot of the shot, 1 for a part or 0 for the ground.
+int phys_hits(float* out, size_t count);
+// Up to count slots, seven floats each: x, y, z, then the rotation x, y, z, w. Removed slots are left alone.
+void phys_poses(float* out, size_t count);
 // Writes the first point hit between a and b. Returns 0 when the way is clear.
 int phys_ray(float ax, float ay, float az, float bx, float by, float bz, float* out, size_t len);
 int phys_awake(void);

@@ -3,7 +3,7 @@
 import { readFile } from "node:fs/promises";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 import { LANGUAGES, LEVELS, PHASE, SHOTS, load } from "../web/load.js";
-import { PLAYS } from "./plays.mjs";
+import { PLAYS } from "../web/plays.js";
 
 // FNV-1a over the raw bits of every float the game hands to the page.
 function recorder() {

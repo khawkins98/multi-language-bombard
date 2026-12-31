@@ -1,0 +1,110 @@
+/* The running language colours the world, the shots and the controls. Everything else stays plain. */
+:root {
+  --ink: #15171c;
+  --paper: #fff;
+  --quiet: #5a5f69;
+  --line: #d5d8de;
+  --live: #a81e2b;
+  --gap: 10px;
+}
+[data-running="blood"] { --live: #a81e2b; }
+[data-running="cpp"] { --live: #1d5a9e; }
+[data-running="rust"] { --live: #9a4a08; }
+
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; }
+body {
+  background: #cfd3d9; color: var(--ink);
+  font: 500 16px/1.35 "Avenir Next", "Segoe UI Variable Text", "Segoe UI", Roboto, system-ui, sans-serif;
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+}
+[hidden] { display: none !important; }
+.hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; outline: 0; }
+#ring {
+  position: fixed; left: 0; top: 0; width: 26px; height: 26px; margin: -13px; border-radius: 50%;
+  border: 3px solid var(--live); box-shadow: 0 0 0 2px #fffc; pointer-events: none;
+}
+
+header, footer {
+  position: fixed; pointer-events: none;
+  left: max(12px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right));
+}
+header { top: max(12px, env(safe-area-inset-top)); }
+footer { bottom: max(14px, env(safe-area-inset-bottom)); display: flex; align-items: flex-end; justify-content: space-between; gap: var(--gap); }
+header > *, header .row > *, footer > * { pointer-events: auto; }
+header .row { pointer-events: none; }
+.row { display: flex; gap: var(--gap); align-items: flex-start; justify-content: space-between; }
+.tools { display: grid; gap: var(--gap); justify-items: start; }
+
+button, select {
+  min-height: 46px; padding: 0 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper);
+  color: inherit; font: inherit; font-weight: 600; white-space: nowrap; touch-action: manipulation; cursor: pointer;
+}
+select {
+  appearance: none; -webkit-appearance: none; padding-right: 34px;
+  background: var(--paper) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%2315171c' stroke-width='2'/%3E%3C/svg%3E") no-repeat right 12px center;
+}
+button:active { background: #e8eaee; }
+button:disabled { color: var(--quiet); cursor: default; }
+:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+canvas:focus-visible { outline: 0; }
+
+/* The language switch is the one loud thing on the page. */
+#languages { display: grid; grid-template-columns: repeat(3, 1fr); max-width: 460px; margin: 0 auto var(--gap); background: var(--paper); border-radius: 8px; padding: 4px; }
+#languages button { min-height: 50px; border: 0; background: none; font-size: 20px; font-weight: 700; border-radius: 5px; }
+#languages [aria-pressed="true"] { background: var(--live); color: #fff; }
+
+#live { margin: 0; padding: 8px 12px; background: var(--paper); border-radius: 6px; display: grid; grid-template-columns: auto auto; gap: 1px 12px; font-size: 14px; }
+#live dt { color: var(--quiet); white-space: nowrap; }
+#live dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; min-width: 5.2em; }
+
+#shots { display: flex; border-radius: 6px; background: var(--paper); border: 1px solid var(--line); overflow: hidden; }
+#shots button { border: 0; border-radius: 0; padding: 0 12px; }
+#shots button + button { border-left: 1px solid var(--line); }
+#shots [aria-pressed="true"] { background: var(--ink); color: #fff; }
+#endless { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px; background: var(--paper); border-radius: 6px; font-size: 15px; }
+#endless input { width: 20px; height: 20px; margin: 0; accent-color: var(--live); }
+
+#fire { flex: none; width: 100px; height: 100px; padding: 0; border-radius: 50%; border: 0; background: var(--live); color: #fff; font-size: 21px; font-weight: 700; touch-action: none; }
+#fire:active { filter: brightness(.85); }
+#fire:disabled { background: #71767f; color: #fff; }
+#fire small { display: block; font-size: 13px; font-weight: 600; }
+
+#message {
+  position: fixed; left: 50%; top: 40%; translate: -50% -50%; margin: 0; padding: 14px 18px; width: max-content; max-width: calc(100% - 32px);
+  background: var(--paper); border-radius: 8px; font-weight: 600; text-align: center; pointer-events: none;
+}
+#message strong { display: block; font-size: 24px; }
+
+dialog { width: min(660px, calc(100% - 24px)); max-height: calc(100% - 24px); padding: 20px; border: 0; border-radius: 10px; color: var(--ink); background: var(--paper); -webkit-user-select: text; user-select: text; }
+dialog::backdrop { background: #15171c99; }
+h1 { margin: 0 0 8px; font-size: 25px; line-height: 1.15; }
+dialog .row { flex-wrap: wrap; justify-content: flex-start; }
+dialog p { margin: 0 0 14px; max-width: 62ch; }
+.small { margin: 16px 0 0; font-size: 14px; }
+.small a { color: inherit; }
+.strong { background: var(--ink); border-color: var(--ink); color: #fff; }
+.strong:active { background: #000; }
+.strong:disabled { background: #e8eaee; border-color: var(--line); color: var(--quiet); }
+.scroll { overflow-x: auto; margin-bottom: 14px; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { padding: 8px 0 8px 10px; text-align: right; border-top: 1px solid var(--line); font-weight: 500; white-space: nowrap; vertical-align: top; }
+thead th, thead td { border-top: 0; padding-top: 0; font-weight: 700; }
+tbody th { padding-left: 0; text-align: left; white-space: normal; font-weight: 600; }
+tbody th span { display: block; font-size: 13px; font-weight: 500; color: var(--quiet); }
+td i { font-style: normal; color: var(--quiet); }
+
+@media (max-width: 420px) {
+  #shots button { padding: 0 10px; font-size: 15px; }
+  dialog { padding: 16px; }
+  dialog table { font-size: 14px; }
+}
+@media (max-height: 460px) {
+  #languages { position: absolute; left: 50%; translate: -50% 0; width: 340px; }
+  #languages button { min-height: 44px; font-size: 18px; }
+  .tools { grid-template-columns: auto auto; }
+  .tools > :first-child { grid-column: 1 / -1; }
+  #fire { width: 84px; height: 84px; }
+}

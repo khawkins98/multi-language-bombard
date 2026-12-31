@@ -7,7 +7,7 @@ export const PHASE = { settling: 0, playing: 1, ending: 2, finished: 3 };
 const READ = ["phase", "score", "stars", "shots", "bombs", "reload", "parts", "moving", "broken", "cracked", "ringX", "ringY"];
 
 /**
- * Starts a game from wasm. `gl` receives the drawing calls, with typed arrays in place of pointers.
+ * Starts a game from wasm bytes or a compiled module. `gl` receives the drawing calls, with typed arrays in place of pointers.
  * The arrays are views into wasm memory: use them before returning, and do not keep them.
  */
 export async function load(wasm, gl) {
@@ -15,7 +15,7 @@ export async function load(wasm, gl) {
     const floats = (ptr, len) => new Float32Array(memory.buffer, ptr >>> 0, len);
     const env = {
         gl_mesh: (p, n) => gl.mesh(floats(p, n)),
-        gl_instances: (p, n) => gl.instances(floats(p, n)),
+        gl_instances: (p, n) => gl.instances(floats(p, n * 11)),
         gl_begin_shadow: (p, n) => gl.beginShadow(floats(p, n)),
         gl_begin_main: (v, vn, l, ln, e, en) => gl.beginMain(floats(v, vn), floats(l, ln), floats(e, en)),
         gl_draw: (first, count, from, instances) => gl.draw(first, count, from, instances),
@@ -30,7 +30,8 @@ export async function load(wasm, gl) {
         },
         fd_write: () => 0,
     };
-    const { instance } = await WebAssembly.instantiate(wasm, { env, wasi_snapshot_preview1 });
+    const result = await WebAssembly.instantiate(wasm, { env, wasi_snapshot_preview1 });
+    const instance = result.instance ?? result;
     const x = instance.exports;
     memory = x.memory;
     (x._initialize ?? x.__wasm_call_ctors)?.();

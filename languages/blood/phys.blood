@@ -1,5 +1,12 @@
 namespace bombard
 
+@repr(C) @derive(Copy)
+pub struct Pose { at: Vec3, turn: Quat }
+
+/// What the physics layer writes for each hit by a shot. `solid` is 1 for a part and 0 for the ground.
+@repr(C) @derive(Copy)
+pub struct Hit { at: Vec3, speed: f32, slot: f32, solid: f32 }
+
 /// The shared physics layer; see physics/phys.h.
 pub extern service Phys {
     fn reset() = "phys_reset"
@@ -10,8 +17,8 @@ pub extern service Phys {
     fn weld(a: i32, b: i32, x: f32, y: f32, z: f32, force: f32, torque: f32) = "phys_weld"
     fn blast(x: f32, y: f32, z: f32, radius: f32, impulse: f32) = "phys_blast"
     fn step() = "phys_step"
-    fn hits(mut out: [f32]) -> i32 = "phys_hits"
-    fn poses(mut out: [f32]) = "phys_poses"
+    fn hits(mut out: [Hit]) -> i32 = "phys_hits"
+    fn poses(mut out: [Pose]) = "phys_poses"
     fn ray(ax: f32, ay: f32, az: f32, bx: f32, by: f32, bz: f32, mut out: [f32]) -> i32 = "phys_ray"
     fn awake() -> i32 = "phys_awake"
     fn broken() -> i32 = "phys_broken"

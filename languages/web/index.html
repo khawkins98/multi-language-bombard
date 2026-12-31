@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="One small cannon game, written three times: in Blood, C++ and Rust. Switch while you play and compare them.">
+<link rel="icon" href="data:,">
+<title>Bombard in Blood, C++ and Rust</title>
+<link rel="stylesheet" href="style.css">
+<canvas id="view" tabindex="0" aria-label="Cannon view. Drag, or use the arrow keys, to aim. Press space to fire."></canvas>
+<div id="ring" hidden></div>
+
+<header>
+  <div id="languages" role="group" aria-label="Language running the game">
+    <button data-language="blood">Blood</button>
+    <button data-language="cpp">C++</button>
+    <button data-language="rust">Rust</button>
+  </div>
+  <div class="row">
+    <dl id="live" aria-label="Live timings"></dl>
+    <button id="open">Compare</button>
+  </div>
+</header>
+
+<p id="message" role="status" hidden></p>
+
+<footer>
+  <div class="tools">
+    <div class="row">
+      <label class="field"><span class="hidden">Level</span><select id="level"></select></label>
+      <button id="restart">Restart</button>
+    </div>
+    <div id="shots" role="group" aria-label="What to fire"></div>
+    <label id="endless"><input type="checkbox"> Endless shots</label>
+  </div>
+  <button id="fire">Fire</button>
+</footer>
+
+<dialog id="compare" aria-labelledby="compare-title">
+  <h1 id="compare-title">The same game, three times</h1>
+  <p>Each version has its own code for the levels, aiming, damage, scoring and camera. The physics and the
+    graphics are shared, so they cost the same. Given the same shots, all three produce the same numbers to the last bit.</p>
+  <div class="scroll"><table>
+    <thead><tr><td></td><th scope="col">Blood</th><th scope="col">C++</th><th scope="col">Rust</th></tr></thead>
+    <tbody id="results"></tbody>
+  </table></div>
+  <p id="how">The timed run plays one eight-shot siege in each language, five times over. Expect it to take around half a minute.</p>
+  <div class="row">
+    <button id="run" class="strong">Time them on this device</button>
+    <button id="close">Back to the game</button>
+  </div>
+  <p class="small"><a href="notices.txt">Licences for the software used here</a></p>
+</dialog>
+<script type="module" src="app.js"></script>
+</html>
