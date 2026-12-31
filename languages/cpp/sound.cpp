@@ -1,22 +1,12 @@
-// What the player hears. The page makes the sounds; the numbers are in ../CONTRACT.md.
+// What the player hears. The page makes the sounds.
 #include "game.hpp"
-#include "phys.h"
 #include <array>
 #include <span>
-
-extern "C" void snd_play(int sound, float energy, float x, float y, float z);
 
 namespace {
 
 // Joules. Anything softer is not worth hearing.
 constexpr float kQuiet = 20.0f;
-
-// Two things meeting. b is -1 when the other one is the ground.
-struct Knock {
-    Vec3 at;
-    float energy, a, b;
-};
-static_assert(sizeof(Knock) == 6 * sizeof(float));
 
 bool bouncy(const Part& p) { return p.material == Material::Shot && p.shot == ShotKind::Bouncy; }
 bool stone(const Part& p) { return p.material == Material::Stone || p.material == Material::Rubble; }
@@ -32,7 +22,7 @@ Sound knock_sound(const Part& a, const Part& b) {
 
 }  // namespace
 
-void play(Sound sound, float energy, Vec3 at) { snd_play(static_cast<int>(sound), energy, at.x, at.y, at.z); }
+void play(Sound sound, float energy, Vec3 at) { snd_play(sound, energy, at.x, at.y, at.z); }
 
 // Plays the last step's hardest knocks, and one snap for all the joints that broke in it.
 void Game::make_sounds() const {
@@ -40,8 +30,8 @@ void Game::make_sounds() const {
     const int n = phys_knocks(reinterpret_cast<float*>(buffer.data()), buffer.size());
     for (const Knock& k : std::span(buffer).first(static_cast<std::size_t>(n))) {
         if (k.energy < kQuiet) continue;
-        const Part& a = parts_[static_cast<std::size_t>(k.a)];
-        play(knock_sound(a, k.b < 0 ? a : parts_[static_cast<std::size_t>(k.b)]), k.energy, k.at);
+        const Part& a = parts[static_cast<std::size_t>(k.a)];
+        play(knock_sound(a, k.b < 0 ? a : parts[static_cast<std::size_t>(k.b)]), k.energy, k.at);
     }
     std::array<float, 3> at{};
     const int snapped = phys_snapped(at.data(), at.size());

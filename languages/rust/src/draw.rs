@@ -1,48 +1,10 @@
 //! Turns the game into draw calls. Nothing in this file changes the game.
 
-use crate::math::{Quat, Vec3, look, mul, ortho, perspective, v3};
+use crate::math::{Quat, look, mul, ortho, perspective, v3};
+use crate::page::{self, Instance};
 use crate::phys;
 use crate::rules::{EYE, Game, Material};
 use std::f32::consts::{PI, TAU};
-
-mod gl {
-    unsafe extern "C" {
-        fn gl_mesh(data: *const f32, len: usize);
-        fn gl_instances(data: *const super::Instance, count: usize);
-        fn gl_begin_shadow(light: *const f32, len: usize);
-        fn gl_begin_main(view: *const f32, view_len: usize, light: *const f32, light_len: usize, eye_and_sun: *const f32, len: usize);
-        fn gl_draw(first: i32, count: i32, from_instance: i32, instances: i32);
-    }
-
-    pub fn mesh(data: &[f32]) {
-        unsafe { gl_mesh(data.as_ptr(), data.len()) }
-    }
-
-    pub fn instances(data: &[super::Instance]) {
-        unsafe { gl_instances(data.as_ptr(), data.len()) }
-    }
-
-    pub fn begin_shadow(light: &[f32]) {
-        unsafe { gl_begin_shadow(light.as_ptr(), light.len()) }
-    }
-
-    pub fn begin_main(view: &[f32], light: &[f32], eye_and_sun: &[f32]) {
-        unsafe { gl_begin_main(view.as_ptr(), view.len(), light.as_ptr(), light.len(), eye_and_sun.as_ptr(), eye_and_sun.len()) }
-    }
-
-    pub fn draw(first: i32, count: i32, from_instance: usize, instances: usize) {
-        unsafe { gl_draw(first, count, from_instance as i32, instances as i32) }
-    }
-}
-
-#[derive(Clone, Copy)]
-#[repr(C)]
-struct Instance {
-    at: Vec3,
-    turn: Quat,
-    half: Vec3,
-    shade: f32,
-}
 
 pub struct Renderer {
     boxes: Vec<Instance>,
@@ -91,7 +53,7 @@ fn build_mesh() -> Vec<f32> {
 impl Renderer {
     pub fn new() -> Renderer {
         let mesh = build_mesh();
-        gl::mesh(&mesh);
+        page::mesh(&mesh);
         let sphere_verts = (mesh.len() / 6) as i32 - CUBE_VERTS;
         Renderer { boxes: Vec::new(), balls: Vec::new(), sphere_verts, ring: (0.0, 0.0) }
     }
@@ -127,8 +89,8 @@ impl Renderer {
     }
 
     fn draw_all(&self, boxes: usize) {
-        gl::draw(0, CUBE_VERTS, 0, boxes);
-        gl::draw(CUBE_VERTS, self.sphere_verts, boxes, self.balls.len());
+        page::draw(0, CUBE_VERTS, 0, boxes);
+        page::draw(CUBE_VERTS, self.sphere_verts, boxes, self.balls.len());
     }
 
     pub fn draw(&mut self, game: &Game, aspect: f32) {
@@ -139,11 +101,11 @@ impl Renderer {
         self.put_parts(game);
         let boxes = self.boxes.len();
         self.boxes.extend_from_slice(&self.balls);
-        gl::instances(&self.boxes);
+        page::instances(&self.boxes);
 
         let sun = v3(0.45, 0.75, 0.5).unit();
         let light = mul(&ortho(34.0, 1.0, 140.0), &look(v3(-2.0, 2.0, 4.0) + sun * 70.0, sun * -1.0));
-        gl::begin_shadow(&light);
+        page::begin_shadow(&light);
         self.draw_all(boxes);
 
         // Keep about the same width in view on a tall phone as on a wide screen, within reason.
@@ -151,7 +113,7 @@ impl Renderer {
         let eye = v3(EYE.x, EYE.y + game.kick * 0.04, EYE.z + game.kick * 0.12);
         let target = game.flight(LOOK_RANGE / (game.picked.spec().speed * phys::cos(game.pitch)));
         let view = mul(&perspective(half_tan, aspect, 0.1, 400.0), &look(eye, (target - eye).unit()));
-        gl::begin_main(&view, &light, &[eye.x, eye.y, eye.z, sun.x, sun.y, sun.z]);
+        page::begin_main(&view, &light, &[eye.x, eye.y, eye.z, sun.x, sun.y, sun.z]);
         self.draw_all(boxes);
 
         let r = game.ring;

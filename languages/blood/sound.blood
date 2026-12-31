@@ -1,21 +1,13 @@
 namespace bombard
 
-/// What the player hears. The page makes the sounds; the numbers are in CONTRACT.md.
-@repr(i32) @derive(Copy, Eq)
-pub enum Sound { Fire, Timber, Stone, Ground, Bounce, Snap, Crack, Blast }
-
-pub extern service Speaker {
-    fn play(sound: Sound, energy: f32, x: f32, y: f32, z: f32) = "snd_play"
-}
-
-const NO_KNOCK: Knock = Knock { at: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, energy: 0.0, a: 0.0, b: 0.0 }
+/// What the player hears. The page makes the sounds.
 /// Joules. Anything softer is not worth hearing.
-const QUIET: f32 = 20.0
+priv const QUIET: f32 = 20.0
 
-fn play(sound: Sound, energy: f32, at: Vec3) needs { Speaker } { Speaker.play(sound, energy, at.x, at.y, at.z) }
+pub fn play(sound: Sound, energy: f32, at: Vec3) needs { Speaker } { Speaker.play(sound, energy, at.x, at.y, at.z) }
 
 /// The livelier of the two materials decides what a knock sounds like.
-fn Game.knock_sound(g: Game, k: Knock) -> Sound {
+priv fn Game.knock_sound(g: Game, k: Knock) -> Sound {
     let a = g.parts[k.a.to_u64()].material
     let b = if k.b < 0.0 { a } else { g.parts[k.b.to_u64()].material }
     match (a, b) {
@@ -28,10 +20,10 @@ fn Game.knock_sound(g: Game, k: Knock) -> Sound {
 
 /// Plays the last step's hardest knocks, and one snap for all the joints that broke in it.
 pub fn Game.make_sounds(g: Game) needs { Phys, Speaker } {
-    let knocks: [Knock; 4] = [NO_KNOCK; 4]
+    let knocks: [Knock; 4] = [Knock {}; 4]
     let n = Phys.knocks(mut knocks).to_u64()
-    for i in 0..n {
-        if knocks[i].energy >= QUIET { play(g.knock_sound(knocks[i]), knocks[i].energy, knocks[i].at) }
+    for knock in knocks[..n] {
+        if knock.energy >= QUIET { play(g.knock_sound(knock), knock.energy, knock.at) }
     }
     let at: [f32; 3] = [0.0; 3]
     let snapped = Phys.snapped(mut at)

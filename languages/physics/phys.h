@@ -7,8 +7,9 @@ extern "C" {
 #endif
 
 void phys_reset(void);
-// Each of these returns the new slot, or -1 when the world is full.
+// Returns the new slot. Stops the game if the world is full, because then the level itself is too big.
 int phys_box(float x, float y, float z, float hx, float hy, float hz, float tilt, float density, float friction);
+// These two return the new slot, or -1 when the world is full.
 int phys_chunk(int from, float ox, float oy, float half, float density);
 int phys_ball(float x, float y, float z, float vx, float vy, float vz, float radius, float density, float bounce);
 void phys_remove(int slot);

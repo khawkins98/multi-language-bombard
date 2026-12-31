@@ -22,6 +22,9 @@ static void* alloc_aligned(size_t size, int32_t align) {
 }
 static void free_aligned(void* p, size_t size) { (void)size; if (p) free(((void**)p)[-1]); }
 
+// A caller can pass any number, whatever the language, so it is checked here.
+static int is_live(int slot) { return slot >= 0 && slot < slots && live[slot]; }
+
 static int add(b3BodyId b, int is_shot) {
     body[slots] = b; live[slots] = 1; shot[slots] = (uint8_t)is_shot;
     b3Body_SetUserData(b, (void*)(intptr_t)(slots + 1));
@@ -48,14 +51,14 @@ static int add_box(b3BodyDef* bd, float hx, float hy, float hz, float density, f
 }
 
 int phys_box(float x, float y, float z, float hx, float hy, float hz, float tilt, float density, float friction) {
-    if (slots >= MAX_SLOTS) return -1;
+    if (slots >= MAX_SLOTS) __builtin_trap();
     b3BodyDef bd = b3DefaultBodyDef(); bd.position = (b3Pos){x, y, z};
     bd.rotation = b3MakeQuatFromAxisAngle((b3Vec3){1, 0, 0}, tilt);
     return add_box(&bd, hx, hy, hz, density, friction);
 }
 
 int phys_chunk(int from, float ox, float oy, float half, float density) {
-    if (slots >= MAX_SLOTS) return -1;
+    if (slots >= MAX_SLOTS || !is_live(from)) return -1;
     b3BodyDef bd = b3DefaultBodyDef();
     bd.position = b3Body_GetWorldPoint(body[from], (b3Vec3){ox, oy, 0}); bd.rotation = b3Body_GetRotation(body[from]);
     bd.linearVelocity = b3Body_GetLinearVelocity(body[from]);
@@ -75,6 +78,7 @@ int phys_ball(float x, float y, float z, float vx, float vy, float vz, float rad
 }
 
 void phys_weld(int a, int b, float x, float y, float z, float force, float torque) {
+    if (welds >= MAX_WELDS || !is_live(b) || (a != -1 && !is_live(a))) __builtin_trap();
     b3WeldJointDef d = b3DefaultWeldJointDef(); b3Pos p = {x, y, z};
     d.base.bodyIdA = a < 0 ? ground : body[a]; d.base.bodyIdB = b < 0 ? ground : body[b];
     d.base.localFrameA.p = b3Body_GetLocalPoint(d.base.bodyIdA, p);
@@ -82,7 +86,7 @@ void phys_weld(int a, int b, float x, float y, float z, float force, float torqu
     d.base.localFrameA.q = b3Conjugate(b3Body_GetRotation(d.base.bodyIdA));
     d.base.localFrameB.q = b3Conjugate(b3Body_GetRotation(d.base.bodyIdB));
     d.base.forceThreshold = force; d.base.torqueThreshold = torque;
-    if (welds < MAX_WELDS) weld[welds++] = b3CreateWeldJoint(world, &d);
+    weld[welds++] = b3CreateWeldJoint(world, &d);
 }
 
 void phys_blast(float x, float y, float z, float radius, float impulse) {
@@ -91,7 +95,7 @@ void phys_blast(float x, float y, float z, float radius, float impulse) {
     b3World_Explode(world, &e);
 }
 
-void phys_remove(int slot) { if (live[slot]) { b3DestroyBody(body[slot]); live[slot] = 0; } }
+void phys_remove(int slot) { if (is_live(slot)) { b3DestroyBody(body[slot]); live[slot] = 0; } }
 
 static void snap(b3JointId j) {
     snapped_at = b3Body_GetWorldPoint(b3Joint_GetBodyB(j), b3Joint_GetLocalFrameB(j).p);

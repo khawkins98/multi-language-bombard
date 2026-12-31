@@ -1,0 +1,21 @@
+namespace bombard
+
+/// What the page supplies; see ../CONTRACT.md.
+pub extern service Gl {
+    fn mesh(data: [f32]) = "gl_mesh"
+    fn instances(data: [Instance]) = "gl_instances"
+    fn begin_shadow(light: [f32]) = "gl_begin_shadow"
+    fn begin_main(view: [f32], light: [f32], eye_and_sun: [f32]) = "gl_begin_main"
+    fn draw(first: i32, count: i32, from_instance: i32, instances: i32) = "gl_draw"
+}
+
+@repr(C) @derive(Copy)
+pub struct Instance { at: Vec3, turn: Quat = Quat {}, half: Vec3, shade: f32 }
+
+/// The numbers are in ../CONTRACT.md.
+@repr(i32) @derive(Copy, Eq)
+pub enum Sound { Fire, Timber, Stone, Ground, Bounce, Snap, Crack, Blast }
+
+pub extern service Speaker {
+    fn play(sound: Sound, energy: f32, x: f32, y: f32, z: f32) = "snd_play"
+}

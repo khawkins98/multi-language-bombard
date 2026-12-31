@@ -64,6 +64,13 @@ async function rules(wasm) {
         check(s.phase === PHASE.playing && s.score < 0.005 && s.broken === 0 && s.parts === before, `${LEVELS[level]} stands on its own`);
     }
 
+    // Both numbers come from outside, so every version has to treat a strange one the same way.
+    game.start(3);
+    const siege = game.read("parts");
+    check([-1, 4, 99].every((n) => (game.start(n), game.read("parts") === siege)), "an unknown level is the siege");
+    const ring = (shot) => (game.pick(shot), game.draw(1), game.read("ringY"));
+    check(ring(0) !== ring(3) && [-1, 4, 99].every((n) => ring(n) === ring(0)), "an unknown shot is an iron ball");
+
     game.start(0);
     settle(game);
     const shots = game.read("shots");

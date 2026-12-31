@@ -1,15 +1,15 @@
 namespace bombard
 
 @repr(C) @derive(Copy)
-pub struct Pose { at: Vec3, turn: Quat }
+pub struct Pose { at: Vec3 = Vec3 {}, turn: Quat = Quat {} }
 
 /// What the physics layer writes for each hit by a shot. `solid` is 1 for a part and 0 for the ground.
 @repr(C) @derive(Copy)
-pub struct Hit { at: Vec3, speed: f32, slot: f32, solid: f32 }
+pub struct Hit { at: Vec3 = Vec3 {}, speed: f32 = 0.0, slot: f32 = 0.0, solid: f32 = 0.0 }
 
 /// Two things meeting. `b` is -1 when the other one is the ground.
 @repr(C) @derive(Copy)
-pub struct Knock { at: Vec3, energy: f32, a: f32, b: f32 }
+pub struct Knock { at: Vec3 = Vec3 {}, energy: f32 = 0.0, a: f32 = 0.0, b: f32 = 0.0 }
 
 /// The shared physics layer; see physics/phys.h.
 pub extern service Phys {

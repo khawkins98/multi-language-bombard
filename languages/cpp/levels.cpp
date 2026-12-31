@@ -1,5 +1,4 @@
 #include "game.hpp"
-#include "phys.h"
 #include <array>
 
 namespace {

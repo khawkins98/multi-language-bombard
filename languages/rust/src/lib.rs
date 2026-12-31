@@ -4,6 +4,7 @@ mod alloc;
 mod draw;
 mod levels;
 mod math;
+mod page;
 mod phys;
 mod rules;
 mod sound;
@@ -31,7 +32,7 @@ fn with<R>(handle: u64, f: impl FnOnce(&mut App) -> R) -> R {
 #[unsafe(no_mangle)]
 extern "C" fn game_new() -> u64 {
     APPS.with_borrow_mut(|apps| {
-        apps.push(App { game: Game::default(), renderer: Renderer::new() });
+        apps.push(App { game: Game::new(), renderer: Renderer::new() });
         apps.len() as u64 - 1
     })
 }

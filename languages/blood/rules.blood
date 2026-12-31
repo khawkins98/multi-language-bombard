@@ -31,12 +31,12 @@ pub fn ShotKind.spec(k: ShotKind) -> ShotSpec {
 @derive(Copy)
 pub struct Part {
     half: Vec3
-    mass: f32
+    mass: f32 = 0.0
     shade: f32
     material: Material
-    live: bool
+    live: bool = true
     /// A shot that has already done its damage.
-    spent: bool
+    spent: bool = false
 }
 
 @derive(Copy, Eq)
@@ -46,96 +46,56 @@ pub enum Phase { Settling(u32), Playing, Ending(u32), Finished }
 pub struct Fuse { slot: u64, left: u32 }
 
 pub struct Game {
-    parts: Vec<Part>
-    poses: Vec<Pose>
-    hits: Vec<Hit>
-    fuses: Vec<Fuse>
-    phase: Phase
-    free_play: bool
-    picked: ShotKind
-    shots_left: u32
-    bombs_left: u32
-    reload: u32
-    cracked: u32
-    start_total: f32
-    score: f32
-    yaw: f32
-    pitch: f32
-    kick: f32
-    ring: Vec3
-    view: Renderer
+    parts: Vec<Part> = []
+    poses: Vec<Pose> = []
+    fuses: Vec<Fuse> = []
+    phase: Phase = .Finished
+    free_play: bool = false
+    picked: ShotKind = .IronBall
+    shots_left: u32 = 0
+    bombs_left: u32 = 0
+    reload: u32 = 0
+    cracked: u32 = 0
+    start_total: f32 = 0.0
+    score: f32 = 0.0
+    yaw: f32 = 0.0
+    pitch: f32 = 0.06
+    kick: f32 = 0.0
+    ring: Vec3 = Vec3 {}
 }
 
 pub const EYE: Vec3 = Vec3 { x: 0.0, y: 2.5, z: 30.0 }
-const SETTLE_STEPS: u32 = 150
-const ENDING_STEPS: u32 = 400
-const RELOAD_STEPS: u32 = 60
-const FUSE_STEPS: u32 = 90
-const CRACK_SPEED: f32 = 10.0
-const BLAST_RADIUS: f32 = 4.0
-const BLAST_IMPULSE: f32 = 4000.0
-const NO_HIT: Hit = Hit { at: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, speed: 0.0, slot: 0.0, solid: 0.0 }
-
-pub fn Game.new(move view: Renderer) -> Game {
-    Game {
-        parts: []
-        poses: []
-        hits: Vec.filled(64, NO_HIT)
-        fuses: []
-        phase: .Finished
-        free_play: false
-        picked: .IronBall
-        shots_left: 0
-        bombs_left: 0
-        reload: 0
-        cracked: 0
-        start_total: 0.0
-        score: 0.0
-        yaw: 0.0
-        pitch: 0.06
-        kick: 0.0
-        ring: v3(0.0, 0.0, 0.0)
-        view: view
-    }
-}
+priv const SETTLE_STEPS: u32 = 150
+priv const ENDING_STEPS: u32 = 400
+priv const RELOAD_STEPS: u32 = 60
+priv const FUSE_STEPS: u32 = 90
+priv const CRACK_SPEED: f32 = 10.0
+priv const BLAST_RADIUS: f32 = 4.0
+priv const BLAST_IMPULSE: f32 = 4000.0
 
 pub fn Game.start(mut g: Game, level: Level, free_play: bool) needs { Phys } {
     Phys.reset()
-    g.parts.clear()
-    g.poses.clear()
-    g.fuses.clear()
-    g.phase = .Settling(SETTLE_STEPS)
-    g.free_play = free_play
-    g.shots_left = level.shots()
-    g.bombs_left = 1
-    g.reload = 0
-    g.cracked = 0
-    g.start_total = 0.0
-    g.score = 0.0
-    g.yaw = 0.0
-    g.pitch = 0.06
-    g.kick = 0.0
+    g = Game { phase: .Settling(SETTLE_STEPS), free_play, picked: g.picked, shots_left: level.shots(), bombs_left: 1 }
     level.build(mut g)
     g.read_poses()
     g.move_ring()
 }
 
-pub fn Game.add_part(mut g: Game, x: f32, y: f32, z: f32, hx: f32, hy: f32, hz: f32, tilt: f32, material: Material) -> i32 needs { Phys } {
+pub fn Game.add_part(mut g: Game, at: Vec3, half: Vec3, tilt: f32, material: Material) -> i32 needs { Phys } {
     let (density, friction, base): (f32, f32, f32) = match material {
         .Timber => (600.0, 0.5, 0.62)
         .Cart => (333.0, 0.6, 0.42)
         _ => (2400.0, 0.7, 0.8)
     }
-    let slot = Phys.block(x, y, z, hx, hy, hz, tilt, density, friction)
-    if slot < 0 { return slot }
+    let slot = Phys.block(at.x, at.y, at.z, half.x, half.y, half.z, tilt, density, friction)
     // A small repeatable variation, so neighbouring pieces read as separate.
     let shade: f32 = base + (slot * 37 % 11).to_f32() * 0.012
-    g.parts.push(Part { half: v3(hx, hy, hz), mass: 8.0 * hx * hy * hz * density, shade: shade, material: material, live: true, spent: false })
+    g.parts.push(Part { half, mass: 8.0 * half.x * half.y * half.z * density, shade, material })
     slot
 }
 
-fn Game.read_poses(mut g: Game) needs { Phys } {
-    while g.poses.len() < g.parts.len() { g.poses.push(Pose { at: v3(0.0, 0.0, 0.0), turn: NO_TURN }) }
+priv fn Game.read_poses(mut g: Game) needs { Phys } {
+    while g.poses.len() < g.parts.len() { g.poses.push(Pose {}) }
     Phys.poses(mut g.poses)
 }
 
@@ -150,7 +110,7 @@ pub fn Game.barrel_base(g: Game) -> Vec3 needs { Phys } {
     v3(EYE.x + Phys.sin(g.yaw) * 2.4, EYE.y - 1.4, EYE.z - Phys.cos(g.yaw) * 2.4)
 }
 
-fn Game.muzzle(g: Game) -> Vec3 needs { Phys } { g.barrel_base().plus(g.aim_dir().times(2.2)) }
+priv fn Game.muzzle(g: Game) -> Vec3 needs { Phys } { g.barrel_base().plus(g.aim_dir().times(2.2)) }
 
 /// Where a shot is after a time in flight, if nothing gets in the way.
 pub fn Game.flight(g: Game, time: f32) -> Vec3 needs { Phys } {
@@ -159,7 +119,7 @@ pub fn Game.flight(g: Game, time: f32) -> Vec3 needs { Phys } {
 }
 
 /// Follows the shot's path to the first thing it meets.
-fn Game.move_ring(mut g: Game) needs { Phys } {
+priv fn Game.move_ring(mut g: Game) needs { Phys } {
     let from = g.muzzle()
     let point: [f32; 3] = [0.0; 3]
     for i in 1..=60 {
@@ -204,7 +164,7 @@ pub fn Game.fire(mut g: Game) -> bool needs { Phys, Speaker } {
     let p = g.muzzle()
     let v = g.aim_dir().times(s.speed)
     if Phys.ball(p.x, p.y, p.z, v.x, v.y, v.z, s.radius, s.density, s.bounce) < 0 { return false }
-    g.parts.push(Part { half: v3(s.radius, s.radius, s.radius), mass: 0.0, shade: s.shade, material: .Shot(g.picked), live: true, spent: false })
+    g.parts.push(Part { half: v3(s.radius, s.radius, s.radius), shade: s.shade, material: .Shot(g.picked) })
     g.reload = RELOAD_STEPS
     g.kick = 1.0
     play(.Fire, 1000000.0, p)
@@ -220,7 +180,7 @@ pub fn Game.fire(mut g: Game) -> bool needs { Phys, Speaker } {
 // ---------------------------------------------------------------- damage
 
 /// Swaps each stone block near a point for four smaller chunks.
-fn Game.crack(mut g: Game, at: Vec3, radius: f32) needs { Phys, Speaker } {
+priv fn Game.crack(mut g: Game, at: Vec3, radius: f32) needs { Phys, Speaker } {
     let count = g.parts.len()
     let before = g.cracked
     for i in 0..count {
@@ -233,7 +193,7 @@ fn Game.crack(mut g: Game, at: Vec3, radius: f32) needs { Phys, Speaker } {
             let ox: f32 = if j % 2 == 0 { -0.11 } else { 0.11 }
             let oy: f32 = if j < 2 { -0.11 } else { 0.11 }
             if Phys.chunk(slot, ox, oy, 0.1, 2400.0) >= 0 {
-                g.parts.push(Part { half: v3(0.1, 0.1, 0.1), mass: 19.2, shade: part.shade, material: .Rubble, live: true, spent: false })
+                g.parts.push(Part { half: v3(0.1, 0.1, 0.1), mass: 19.2, shade: part.shade, material: .Rubble })
             }
         }
         Phys.remove(slot)
@@ -243,17 +203,17 @@ fn Game.crack(mut g: Game, at: Vec3, radius: f32) needs { Phys, Speaker } {
     if g.cracked > before { play(.Crack, 20000.0 * (g.cracked - before).to_f32(), at) }
 }
 
-fn Game.take_hits(mut g: Game) needs { Phys, Speaker } {
-    let n = Phys.hits(mut g.hits).to_u64()
-    for i in 0..n {
-        let hit = g.hits[i]
+priv fn Game.take_hits(mut g: Game) needs { Phys, Speaker } {
+    let hits: [Hit; 64] = [Hit {}; 64]
+    let n = Phys.hits(mut hits).to_u64()
+    for hit in hits[..n] {
         let slot = hit.slot.to_u64()
         if g.parts[slot].spent { continue }
         let .Shot(kind) = g.parts[slot].material else { continue }
         match kind {
             .Bomb => {
                 g.parts[slot].spent = true
-                g.fuses.push(Fuse { slot: slot, left: FUSE_STEPS })
+                g.fuses.push(Fuse { slot, left: FUSE_STEPS })
             }
             .IronBall | .Boulder => {
                 if hit.solid == 0.0 || hit.speed < CRACK_SPEED { continue }
@@ -265,7 +225,7 @@ fn Game.take_hits(mut g: Game) needs { Phys, Speaker } {
     }
 }
 
-fn Game.burn_fuses(mut g: Game) needs { Phys, Speaker } {
+priv fn Game.burn_fuses(mut g: Game) needs { Phys, Speaker } {
     for i in 0..g.fuses.len() {
         g.fuses[i].left -= 1
         if g.fuses[i].left > 0 { continue }
@@ -283,8 +243,8 @@ fn Game.burn_fuses(mut g: Game) needs { Phys, Speaker } {
 // ---------------------------------------------------------------- scoring and turns
 
 /// Mass times height, summed over everything except the shots.
-/// A part knocked off the edge of the ground falls for ever, so nothing counts below zero.
-fn Game.standing(g: Game) -> f32 {
+/// A part can fall off the edge of the ground, so nothing counts below zero.
+priv fn Game.standing(g: Game) -> f32 {
     let total: f32 = 0.0
     for i in 0..g.parts.len() {
         if g.parts[i].live { total += g.parts[i].mass * std.f32.max(g.poses[i].at.y, 0.0) }
@@ -293,6 +253,12 @@ fn Game.standing(g: Game) -> f32 {
 }
 
 pub fn Game.stars(g: Game) -> u32 { if g.score >= 0.85 { 3 } else if g.score >= 0.7 { 2 } else if g.score >= 0.5 { 1 } else { 0 } }
+
+pub fn Game.live_parts(g: Game) -> u32 {
+    let n: u32 = 0
+    for p in g.parts { if p.live { n += 1 } }
+    n
+}
 
 /// One tick of the rules, after the physics has moved everything.
 pub fn Game.tick(mut g: Game) needs { Phys, Speaker } {

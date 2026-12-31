@@ -1,25 +1,9 @@
-//! What the player hears. The page makes the sounds; the numbers are in ../CONTRACT.md.
+//! What the player hears. The page makes the sounds.
 
 use crate::math::Vec3;
+use crate::page::{Sound, snd_play};
 use crate::phys::{self, Knock};
 use crate::rules::{Game, Material, ShotKind};
-
-#[derive(Clone, Copy)]
-#[repr(i32)]
-pub enum Sound {
-    Fire,
-    Timber,
-    Stone,
-    Ground,
-    Bounce,
-    Snap,
-    Crack,
-    Blast,
-}
-
-unsafe extern "C" {
-    safe fn snd_play(sound: Sound, energy: f32, x: f32, y: f32, z: f32);
-}
 
 /// Joules. Anything softer is not worth hearing.
 const QUIET: f32 = 20.0;

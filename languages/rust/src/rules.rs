@@ -2,8 +2,9 @@
 
 use crate::levels::Level;
 use crate::math::{Vec3, v3};
+use crate::page::Sound;
 use crate::phys::{self, Hit, Pose, Slot};
-use crate::sound::{Sound, play};
+use crate::sound::play;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Material {
@@ -14,8 +15,9 @@ pub enum Material {
     Shot(ShotKind),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum ShotKind {
+    #[default]
     IronBall,
     Boulder,
     Bomb,
@@ -62,11 +64,12 @@ pub struct Part {
     pub spent: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum Phase {
     Settling(u32),
     Playing,
     Ending(u32),
+    #[default]
     Finished,
 }
 
@@ -75,6 +78,7 @@ struct Fuse {
     left: u32,
 }
 
+#[derive(Default)]
 pub struct Game {
     pub parts: Vec<Part>,
     pub poses: Vec<Pose>,
@@ -103,30 +107,11 @@ const CRACK_SPEED: f32 = 10.0;
 const BLAST_RADIUS: f32 = 4.0;
 const BLAST_IMPULSE: f32 = 4000.0;
 
-impl Default for Game {
-    fn default() -> Game {
-        Game {
-            parts: Vec::new(),
-            poses: Vec::new(),
-            fuses: Vec::new(),
-            phase: Phase::Finished,
-            free_play: false,
-            picked: ShotKind::IronBall,
-            shots_left: 0,
-            bombs_left: 0,
-            reload: 0,
-            cracked: 0,
-            start_total: 0.0,
-            score: 0.0,
-            yaw: 0.0,
-            pitch: 0.06,
-            kick: 0.0,
-            ring: Vec3::default(),
-        }
-    }
-}
-
 impl Game {
+    pub fn new() -> Game {
+        Game { pitch: 0.06, ..Game::default() }
+    }
+
     pub fn start(&mut self, level: Level, free_play: bool) {
         phys::reset();
         *self = Game {
@@ -135,26 +120,25 @@ impl Game {
             picked: self.picked,
             shots_left: level.shots(),
             bombs_left: 1,
-            ..Game::default()
+            ..Game::new()
         };
-        // A full world leaves the level part-built, which is still playable.
-        let _ = level.build(self);
+        level.build(self);
         self.read_poses();
         self.move_ring();
     }
 
-    pub fn add_part(&mut self, at: Vec3, half: Vec3, tilt: f32, material: Material) -> Option<Slot> {
+    pub fn add_part(&mut self, at: Vec3, half: Vec3, tilt: f32, material: Material) -> Slot {
         let (density, friction, base) = match material {
             Material::Timber => (600.0, 0.5, 0.62),
             Material::Cart => (333.0, 0.6, 0.42),
             Material::Stone | Material::Rubble | Material::Shot(_) => (2400.0, 0.7, 0.8),
         };
-        let slot = phys::block(at, half, tilt, density, friction)?;
+        let slot = phys::block(at, half, tilt, density, friction);
         // A small repeatable variation, so neighbouring pieces read as separate.
         let shade = base + (slot * 37 % 11) as f32 * 0.012;
         let mass = 8.0 * half.x * half.y * half.z * density;
         self.parts.push(Part { half, mass, shade, material, live: true, spent: false });
-        Some(slot)
+        slot
     }
 
     fn read_poses(&mut self) {
@@ -324,7 +308,7 @@ impl Game {
     // ------------------------------------------------------------ scoring and turns
 
     /// Mass times height, summed over everything except the shots.
-    /// A part knocked off the edge of the ground falls for ever, so nothing counts below zero.
+    /// A part can fall off the edge of the ground, so nothing counts below zero.
     fn standing(&self) -> f32 {
         let live = self.parts.iter().zip(&self.poses).filter(|(part, _)| part.live);
         live.fold(0.0, |sum, (part, pose)| sum + part.mass * pose.at.y.max(0.0))

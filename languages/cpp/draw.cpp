@@ -1,15 +1,7 @@
 #include "draw.hpp"
-#include "phys.h"
 #include <algorithm>
 #include <numbers>
-
-extern "C" {
-void gl_mesh(const float* data, std::size_t len);
-void gl_instances(const float* data, std::size_t count);
-void gl_begin_shadow(const float* light, std::size_t len);
-void gl_begin_main(const float* view, std::size_t view_len, const float* light, std::size_t light_len, const float* eye_and_sun, std::size_t len);
-void gl_draw(int first, int count, int from_instance, int instances);
-}
+#include <ranges>
 
 namespace {
 
@@ -65,9 +57,9 @@ Renderer::Renderer() {
 
 // Two boxes make an eight-sided barrel, with a breech and two wheels.
 void Renderer::put_cannon(const Game& game) {
-    const float yaw = game.yaw(), pitch = game.pitch();
+    const float yaw = game.yaw, pitch = game.pitch;
     const Vec3 d = game.aim_dir();
-    const Vec3 base = game.barrel_base() - d * (game.kick() * 0.5f);
+    const Vec3 base = game.barrel_base() - d * (game.kick * 0.5f);
     const float cy = phys_cos(-yaw * 0.5f), sy = phys_sin(-yaw * 0.5f);
     const float cp = phys_cos(pitch * 0.5f), sp = phys_sin(pitch * 0.5f);
     const Quat q{cy * sp, sy * cp, -sy * sp, cy * cp};
@@ -88,13 +80,10 @@ void Renderer::put_cannon(const Game& game) {
 }
 
 void Renderer::put_parts(const Game& game) {
-    const auto& parts = game.parts();
-    const auto& poses = game.poses();
-    for (std::size_t i = 0; i < parts.size(); i++) {
-        const Part& part = parts[i];
+    for (const auto& [part, pose] : std::views::zip(game.parts, game.poses)) {
         if (!part.live) continue;
         auto& list = part.material == Material::Shot ? balls_ : boxes_;
-        list.push_back({poses[i].at, poses[i].turn, part.half, part.shade});
+        list.push_back({pose.at, pose.turn, part.half, part.shade});
     }
 }
 
@@ -106,7 +95,7 @@ void Renderer::draw(const Game& game, float aspect) {
     put_parts(game);
     const int boxes = static_cast<int>(boxes_.size()), balls = static_cast<int>(balls_.size());
     boxes_.insert(boxes_.end(), balls_.begin(), balls_.end());
-    gl_instances(&boxes_[0].at.x, boxes_.size());
+    gl_instances(boxes_.data(), boxes_.size());
 
     const auto draw_all = [&] {
         gl_draw(0, kCubeVerts, 0, boxes);
@@ -119,15 +108,15 @@ void Renderer::draw(const Game& game, float aspect) {
 
     // Keep about the same width in view on a tall phone as on a wide screen, within reason.
     const float half_tan = std::clamp(0.62f / aspect, 0.42f, 0.85f);
-    const Vec3 eye{kEye.x, kEye.y + game.kick() * 0.04f, kEye.z + game.kick() * 0.12f};
-    const Vec3 target = game.flight(kLookRange / (spec(game.picked()).speed * phys_cos(game.pitch())));
+    const Vec3 eye{kEye.x, kEye.y + game.kick * 0.04f, kEye.z + game.kick * 0.12f};
+    const Vec3 target = game.flight(kLookRange / (spec(game.picked).speed * phys_cos(game.pitch)));
     const Mat4 view = perspective(half_tan, aspect, 0.1f, 400) * look(eye, unit(target - eye));
     const std::array eye_and_sun{eye.x, eye.y, eye.z, sun.x, sun.y, sun.z};
     gl_begin_main(view.data(), view.size(), light.data(), light.size(), eye_and_sun.data(), eye_and_sun.size());
     draw_all();
 
-    const Vec3 r = game.ring();
+    const Vec3 r = game.ring;
     const float w = view[3] * r.x + view[7] * r.y + view[11] * r.z + view[15];
-    ring_x_ = (view[0] * r.x + view[4] * r.y + view[8] * r.z + view[12]) / w * 0.5f + 0.5f;
-    ring_y_ = 0.5f - (view[1] * r.x + view[5] * r.y + view[9] * r.z + view[13]) / w * 0.5f;
+    ring_x = (view[0] * r.x + view[4] * r.y + view[8] * r.z + view[12]) / w * 0.5f + 0.5f;
+    ring_y = 0.5f - (view[1] * r.x + view[5] * r.y + view[9] * r.z + view[13]) / w * 0.5f;
 }
