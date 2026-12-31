@@ -1,0 +1,431 @@
+namespace bombard
+
+// Moves the awake parts by one step. Every joint and contact is a spring that is stiff but heavily damped, solved one
+// after another, four times a step.
+priv const GRAVITY: f32 = 10.0
+priv const MOST_SPIN: f32 = 47.0
+priv const PUSH_OUT: f32 = 3.0
+priv const BOUNCE_SPEED: f32 = 1.0
+priv const SAME_PLACE: f32 = 0.0025
+priv const ROLLING: f32 = 0.05
+priv const LIMP_FORCE: f32 = 8.0
+
+priv fn softness(hertz: f32, damping: f32) -> Softness {
+    let omega = std.f32.TAU * hertz
+    let a1 = 2.0 * damping + SUB * omega
+    let a2 = SUB * omega * a1
+    let a3 = 1.0 / (1.0 + a2)
+    Softness { bias: omega / a1, mass: a2 * a3, impulse: a3 }
+}
+
+priv fn make_row(along: Vec3, from_a: Vec3, from_b: Vec3, a: Mass, b: Mass, impulse: f32) -> Row {
+    let arm_a = from_a.cross(along)
+    let arm_b = from_b.cross(along)
+    let turn_a = a.per_inertia.mul_vec(arm_a)
+    let turn_b = b.per_inertia.mul_vec(arm_b)
+    let mass = 1.0 / (a.per_mass + b.per_mass + arm_a.dot(turn_a) + arm_b.dot(turn_b))
+    Row { arm_a, arm_b, turn_a, turn_b, mass, impulse }
+}
+
+priv fn row_speed(r: Row, along: Vec3, a: Motion, b: Motion) -> f32 {
+    along.dot(b.v.minus(a.v)) + b.w.dot(r.arm_b) - a.w.dot(r.arm_a)
+}
+
+priv fn push_pair(r: Row, along: Vec3, impulse: f32, c: ContactRow, mut a: Motion, mut b: Motion) {
+    a.v = a.v.minus(along.times(impulse * c.per_a))
+    a.w = a.w.minus(r.turn_a.times(impulse))
+    b.v = b.v.plus(along.times(impulse * c.per_b))
+    b.w = b.w.plus(r.turn_b.times(impulse))
+}
+
+pub fn World.touch(mut w: World, a: u64, b: u64, old: Option<Touch>, m: Manifold) {
+    let k_parts = softness(30.0, 10.0)
+    let k_ground = softness(30.0, 10.0)
+    let p = w.bodies[a]
+    let q = w.bodies[b]
+    let ma = w.mass[a]
+    let mb = w.mass[b]
+    let c = ContactRow {
+        a,
+        b,
+        first: w.points.len(),
+        count: m.count,
+        normal: m.normal,
+        per_a: ma.per_mass,
+        per_b: mb.per_mass,
+        friction: (p.friction * q.friction).sqrt(),
+        bounce: most(p.bounce, q.bounce),
+        soft: if a == 0 { k_ground } else { k_parts },
+        axis: m.axis,
+    }
+    let share = 1.0 / m.count.to_f32()
+    let middle_a = Vec3 {}
+    let middle_b = Vec3 {}
+    for i in 0u64..m.count {
+        let point = m.points[i]
+        c.place[i] = q.axes.to_local(point.from_b)
+        let impulse: f32 = 0.0
+        let best: f32 = SAME_PLACE
+        if old is .Some(prev) {
+            for k in 0u64..prev.count {
+                let off = prev.place[k].minus(c.place[i])
+                if off.dot(off) < best {
+                    best = off.dot(off)
+                    impulse = prev.push[k]
+                }
+            }
+        }
+        let r = make_row(m.normal, point.from_a, point.from_b, ma, mb, impulse)
+        let sp = row_speed(r, m.normal, w.motion[a], w.motion[b])
+        w.points.push(PointRow { row: r, gap: point.gap, speed: sp })
+        middle_a = middle_a.plus(point.from_a.times(share))
+        middle_b = middle_b.plus(point.from_b.times(share))
+    }
+    let ref_axis = if m.normal.y * m.normal.y > 0.5 { v3(1.0, 0.0, 0.0) } else { v3(0.0, 1.0, 0.0) }
+    c.side[0] = m.normal.cross(ref_axis).unit()
+    c.side[1] = c.side[0].cross(m.normal)
+    for i in 0u64..2u64 {
+        let prev_s = match old { .Some(prev) => prev.slide[i], .None => 0.0 }
+        c.slide[i] = make_row(c.side[i], middle_a, middle_b, ma, mb, prev_s)
+    }
+    c.lever = 0.0
+    for i in 0u64..m.count {
+        c.lever += vlen(m.points[i].from_a.minus(middle_a)) * share
+    }
+    c.twist_a = ma.per_inertia.mul_vec(m.normal)
+    c.twist_b = mb.per_inertia.mul_vec(m.normal)
+    c.twist_mass = 1.0 / (m.normal.dot(c.twist_a) + m.normal.dot(c.twist_b))
+    c.twist = match old { .Some(prev) => prev.twist, .None => 0.0 }
+    w.contacts.push(c)
+}
+
+priv fn World.prepare_joints(mut w: World) {
+    let k_strong = softness(50.0, 5.0)
+    let k_weak = softness(20.0, 5.0)
+    let k_limp = softness(1.0, 1.0)
+    w.rows.clear()
+    for i in 0u64..w.joints.len() {
+        let j = w.joints[i]
+        if !w.bodies[j.b].awake { continue }
+        let a = w.bodies[j.a]
+        let b = w.bodies[j.b]
+        let ma = w.mass[j.a]
+        let mb = w.mass[j.b]
+        let from_a = a.axes.mul_vec(j.at_a)
+        let from_b = b.axes.mul_vec(j.at_b)
+        let off = mul_quat(b.turn, reversed_quat(mul_quat(a.turn, j.rest)))
+        let side: f32 = if off.w < 0.0 { -2.0 } else { 2.0 }
+        let per_mass = ma.per_mass + mb.per_mass
+        let tilt = v3(off.x * side, off.y * side, off.z * side)
+        let per_turn = Sym3.plus(ma.per_inertia, mb.per_inertia)
+        let hold = if j.force < 10000.0 { k_weak } else { k_strong }
+        let r = JointRow {
+            a: j.a,
+            b: j.b,
+            joint: i,
+            from_a,
+            from_b,
+            gap: b.at.plus(from_b).minus(a.at.plus(from_a)),
+            tilt,
+            push_mass: inverse_sym(Sym3.plus(
+                Sym3.plus(Sym3 { xx: per_mass, yy: per_mass, zz: per_mass }, at_arm(ma.per_inertia, from_a)),
+                at_arm(mb.per_inertia, from_b),
+            )),
+            twist_mass: inverse_sym(per_turn),
+            hold,
+            spring: if j.limp { k_limp } else if j.turn > 0.0 { softness(j.turn, 1.0) } else { hold },
+            springy: j.limp || j.turn > 0.0,
+            limp: j.limp,
+            push: j.push,
+            twist: j.twist,
+        }
+        if j.limp {
+            let size = vlen(tilt)
+            r.axis = if size > 0.0 { tilt.times(1.0 / size) } else { v3(1.0, 0.0, 0.0) }
+            r.room = j.bend - size
+            r.stop_mass = 1.0 / r.axis.dot(per_turn.mul_vec(r.axis))
+            r.stop = j.stop
+        }
+        w.rows.push(r)
+    }
+}
+
+pub fn World.solve(mut w: World) {
+    w.prepare_joints()
+    w.shift = Vec.filled(w.bodies.len(), Shift {})
+    for _ in 0u64..SUBSTEPS {
+        for idx in 0u64..w.awake_list.len() {
+            let k = w.awake_list[idx]
+            let m = w.motion[k]
+            m.v = m.v.times(1.0 / (1.0 + 0.05 * SUB))
+            m.w = m.w.times(1.0 / (1.0 + 0.6 * SUB))
+            m.v.y -= GRAVITY * SUB
+            let spin = m.w.dot(m.w)
+            if spin > MOST_SPIN * MOST_SPIN { m.w = m.w.times(MOST_SPIN / spin.sqrt()) }
+            w.motion[k] = m
+        }
+        w.warm_start()
+        w.solve_joints(true)
+        w.solve_contacts(true)
+        for idx in 0u64..w.awake_list.len() {
+            let k = w.awake_list[idx]
+            w.shift[k].move_by = w.shift[k].move_by.plus(w.motion[k].v.times(SUB))
+            w.shift[k].turn = w.shift[k].turn.plus(w.motion[k].w.times(SUB))
+        }
+        w.solve_joints(false)
+        w.solve_contacts(false)
+        for i in 0u64..w.points.len() {
+            w.points[i].total += w.points[i].row.impulse
+        }
+    }
+    w.bounce()
+}
+
+priv fn World.warm_start(mut w: World) {
+    for idx in 0u64..w.rows.len() {
+        let r = w.rows[idx]
+        let ma = w.mass[r.a]
+        let mb = w.mass[r.b]
+        let a = w.motion[r.a]
+        let b = w.motion[r.b]
+        let twist = if r.limp { r.twist.minus(r.axis.times(r.stop)) } else { r.twist }
+        a.v = a.v.minus(r.push.times(ma.per_mass))
+        a.w = a.w.minus(ma.per_inertia.mul_vec(r.from_a.cross(r.push).plus(twist)))
+        b.v = b.v.plus(r.push.times(mb.per_mass))
+        b.w = b.w.plus(mb.per_inertia.mul_vec(r.from_b.cross(r.push).plus(twist)))
+        w.motion[r.a] = a
+        w.motion[r.b] = b
+    }
+    for idx in 0u64..w.contacts.len() {
+        let c = w.contacts[idx]
+        let a = w.motion[c.a]
+        let b = w.motion[c.b]
+        for i in c.first..c.first + c.count {
+            let pr = w.points[i].row
+            push_pair(pr, c.normal, pr.impulse, c, mut a, mut b)
+        }
+        for i in 0u64..2u64 {
+            push_pair(c.slide[i], c.side[i], c.slide[i].impulse, c, mut a, mut b)
+        }
+        a.w = a.w.minus(c.twist_a.times(c.twist))
+        b.w = b.w.plus(c.twist_b.times(c.twist))
+        w.motion[c.a] = a
+        w.motion[c.b] = b
+    }
+}
+
+priv fn World.solve_joints(mut w: World, biased: bool) {
+    let k_rigid = Softness {}
+    for idx in 0u64..w.rows.len() {
+        let r = w.rows[idx]
+        let ma = w.mass[r.a]
+        let mb = w.mass[r.b]
+        let sa = w.shift[r.a]
+        let sb = w.shift[r.b]
+        let a = w.motion[r.a]
+        let b = w.motion[r.b]
+        let turned_by = sb.turn.minus(sa.turn)
+        let s_tw = if r.springy || biased { r.spring } else { k_rigid }
+        let off = r.tilt.plus(turned_by)
+        let p_tw = r.twist_mass.mul_vec(b.w.minus(a.w).plus(off.times(s_tw.bias))).times(-s_tw.mass).minus(r.twist.times(s_tw.impulse))
+        r.twist = r.twist.plus(p_tw)
+        a.w = a.w.minus(ma.per_inertia.mul_vec(p_tw))
+        b.w = b.w.plus(mb.per_inertia.mul_vec(p_tw))
+        if r.limp {
+            let room = r.room - r.axis.dot(turned_by)
+            let closing = r.axis.dot(b.w.minus(a.w))
+            let bias: f32 = if room > 0.0 { room * PER_SUB } else if biased { room * r.hold.bias } else { 0.0 }
+            let p_lim = most(r.stop + r.stop_mass * (closing - bias), 0.0) - r.stop
+            r.stop += p_lim
+            a.w = a.w.plus(ma.per_inertia.mul_vec(r.axis.times(p_lim)))
+            b.w = b.w.minus(mb.per_inertia.mul_vec(r.axis.times(p_lim)))
+        }
+        let s = if biased { r.hold } else { k_rigid }
+        let gap = r.gap.plus(sb.move_by.plus(sb.turn.cross(r.from_b))).minus(sa.move_by.plus(sa.turn.cross(r.from_a)))
+        let rate = b.v.plus(b.w.cross(r.from_b)).minus(a.v.plus(a.w.cross(r.from_a)))
+        let p = r.push_mass.mul_vec(rate.plus(gap.times(s.bias))).times(-s.mass).minus(r.push.times(s.impulse))
+        r.push = r.push.plus(p)
+        a.v = a.v.minus(p.times(ma.per_mass))
+        a.w = a.w.minus(ma.per_inertia.mul_vec(r.from_a.cross(p)))
+        b.v = b.v.plus(p.times(mb.per_mass))
+        b.w = b.w.plus(mb.per_inertia.mul_vec(r.from_b.cross(p)))
+        w.motion[r.a] = a
+        w.motion[r.b] = b
+        w.rows[idx] = r
+    }
+}
+
+priv fn World.solve_contacts(mut w: World, biased: bool) {
+    for idx in 0u64..w.contacts.len() {
+        let c = w.contacts[idx]
+        let sa = w.shift[c.a]
+        let sb = w.shift[c.b]
+        let a = w.motion[c.a]
+        let b = w.motion[c.b]
+        let pressed: f32 = 0.0
+        for i in c.first..c.first + c.count {
+            let p = w.points[i]
+            let gap = p.gap + c.normal.dot(sb.move_by.minus(sa.move_by)) + sb.turn.dot(p.row.arm_b) - sa.turn.dot(p.row.arm_a)
+            let bias: f32 = 0.0
+            let mass: f32 = 1.0
+            let give: f32 = 0.0
+            if gap > 0.0 {
+                bias = gap * PER_SUB
+            } else if biased {
+                bias = most(c.soft.mass * gap * c.soft.bias, -PUSH_OUT)
+                mass = c.soft.mass
+                give = c.soft.impulse
+            }
+            let before = p.row.impulse
+            let wanted = before - p.row.mass * (mass * row_speed(p.row, c.normal, a, b) + bias) - give * before
+            p.row.impulse = most(wanted, 0.0)
+            push_pair(p.row, c.normal, p.row.impulse - before, c, mut a, mut b)
+            pressed += p.row.impulse
+            w.points[i] = p
+        }
+        let grip = c.friction * pressed
+        let before_tw = c.twist
+        let limit = grip * c.lever
+        c.twist = least(most(before_tw - c.twist_mass * c.normal.dot(b.w.minus(a.w)), -limit), limit)
+        a.w = a.w.minus(c.twist_a.times(c.twist - before_tw))
+        b.w = b.w.plus(c.twist_b.times(c.twist - before_tw))
+        let b0 = c.slide[0].impulse
+        let b1 = c.slide[1].impulse
+        let w0 = b0 - c.slide[0].mass * row_speed(c.slide[0], c.side[0], a, b)
+        let w1 = b1 - c.slide[1].mass * row_speed(c.slide[1], c.side[1], a, b)
+        let size_sq = w0 * w0 + w1 * w1
+        let scale: f32 = if size_sq > grip * grip { grip / size_sq.sqrt() } else { 1.0 }
+        c.slide[0].impulse = w0 * scale
+        push_pair(c.slide[0], c.side[0], c.slide[0].impulse - b0, c, mut a, mut b)
+        c.slide[1].impulse = w1 * scale
+        push_pair(c.slide[1], c.side[1], c.slide[1].impulse - b1, c, mut a, mut b)
+        w.motion[c.a] = a
+        w.motion[c.b] = b
+        w.contacts[idx] = c
+    }
+}
+
+priv fn World.bounce(mut w: World) {
+    for idx in 0u64..w.contacts.len() {
+        let c = w.contacts[idx]
+        if c.bounce == 0.0 { continue }
+        let a = w.motion[c.a]
+        let b = w.motion[c.b]
+        for i in c.first..c.first + c.count {
+            let p = w.points[i]
+            if p.speed > -BOUNCE_SPEED || p.total == 0.0 { continue }
+            let before = p.row.impulse
+            p.row.impulse = most(before - p.row.mass * (row_speed(p.row, c.normal, a, b) + c.bounce * p.speed), 0.0)
+            push_pair(p.row, c.normal, p.row.impulse - before, c, mut a, mut b)
+            p.total += p.row.impulse - before
+            w.points[i] = p
+        }
+        w.motion[c.a] = a
+        w.motion[c.b] = b
+    }
+}
+
+pub fn World.finish(mut w: World) {
+    for idx in 0u64..w.awake_list.len() {
+        let i = w.awake_list[idx]
+        w.bodies[i].load = 0.0
+        w.bodies[i].strain = 0.0
+    }
+    w.touches.clear()
+    for idx in 0u64..w.contacts.len() {
+        let c = w.contacts[idx]
+        let t = Touch { a: c.a, b: c.b, count: c.count, axis: c.axis, slide: [c.slide[0].impulse, c.slide[1].impulse], twist: c.twist }
+        let pressed: f32 = 0.0
+        let fastest: f32 = 0.0
+        let hardest = c.first
+        for i in 0u64..c.count {
+            let k = c.first + i
+            let p = w.points[k]
+            t.place[i] = c.place[i]
+            t.push[i] = p.row.impulse
+            pressed += p.total
+            if p.total > 0.0 && p.speed < fastest {
+                fastest = p.speed
+                hardest = k
+            }
+        }
+        w.touches.push(t)
+        if fastest < -BOUNCE_SPEED {
+            let b = w.bodies[c.b]
+            w.meetings.push(Meeting { place: b.at.plus(b.axes.mul_vec(c.place[hardest - c.first])), speed: -fastest, a: c.a, b: c.b })
+        }
+        w.bodies[c.a].load += pressed * (0.5 / STEP)
+        w.bodies[c.b].load += pressed * (0.5 / STEP)
+        for bi in [c.a, c.b] {
+            if !w.bodies[bi].ball { continue }
+            let m = w.motion[bi]
+            let spin = vlen(m.w)
+            let slower = ROLLING * w.bodies[bi].half.x * pressed * w.bodies[bi].per_inertia.x
+            m.w = if spin > slower { m.w.times((spin - slower) / spin) } else { Vec3 {} }
+            w.motion[bi] = m
+        }
+    }
+    for idx in 0u64..w.awake_list.len() {
+        let i = w.awake_list[idx]
+        let b = w.bodies[i]
+        let sh = w.shift[i]
+        let half = sh.turn.times(0.5)
+        let more = mul_quat(Quat { x: half.x, y: half.y, z: half.z, w: 0.0 }, b.turn)
+        b.at = b.at.plus(sh.move_by)
+        b.turn = unit_quat(Quat { x: b.turn.x + more.x, y: b.turn.y + more.y, z: b.turn.z + more.z, w: b.turn.w + more.w })
+        let wt = abs_v(b.axes.to_local(sh.turn))
+        let arc = v3(wt.y * b.half.z + wt.z * b.half.y, wt.z * b.half.x + wt.x * b.half.z, wt.x * b.half.y + wt.y * b.half.x)
+        let moved = vlen(sh.move_by) + vlen(arc)
+        let vw = abs_v(b.axes.to_local(w.motion[i].w))
+        let varc = v3(vw.y * b.half.z + vw.z * b.half.y, vw.z * b.half.x + vw.x * b.half.z, vw.x * b.half.y + vw.y * b.half.x)
+        let sp = vlen(w.motion[i].v) + vlen(varc)
+        b.still = if most(sp, 0.5 * moved * (1.0 / STEP)) > 0.05 { 0.0 } else { b.still + STEP }
+        w.bodies[i] = b
+        w.refresh(i)
+    }
+    w.grid_fresh = false
+}
+
+pub fn World.check_joints(mut w: World) {
+    let limp: Vec<i32> = []
+    let lost = false
+    for idx in 0u64..w.rows.len() {
+        let r = w.rows[idx]
+        let j = w.joints[r.joint]
+        j.push = r.push
+        j.twist = r.twist
+        j.stop = r.stop
+        let pull = vlen(r.push) * PER_SUB / if j.limp { j.force * LIMP_FORCE } else { j.force }
+        let bend: f32 = if j.limp { 0.0 } else { vlen(r.twist) * PER_SUB / j.torque }
+        let part = most(pull, bend)
+        if w.held {
+            part = least(part, 1.0)
+        } else if part >= 1.0 {
+            if j.figure >= 0 && !j.limp {
+                limp.push(j.figure)
+            } else {
+                let b = w.bodies[j.b]
+                w.snapped_at = b.at.plus(b.axes.mul_vec(j.at_b))
+                w.snapped += 1
+                w.broken += 1
+                j.force = 0.0
+                w.joints[r.joint] = j
+                lost = true
+                continue
+            }
+        }
+        w.joints[r.joint] = j
+        w.bodies[j.a].strain = most(w.bodies[j.a].strain, part)
+        w.bodies[j.b].strain = most(w.bodies[j.b].strain, part)
+    }
+    if lost {
+        w.joints.retain { j => j.force != 0.0 }
+        w.links_fresh = false
+    }
+    if limp.len() > 0 {
+        for idx in 0u64..w.joints.len() {
+            let f = w.joints[idx].figure
+            if f >= 0 && limp.contains(f) { w.joints[idx].limp = true }
+        }
+    }
+}

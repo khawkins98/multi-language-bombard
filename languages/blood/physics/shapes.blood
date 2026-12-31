@@ -1,0 +1,445 @@
+namespace bombard
+
+// Where two shapes meet.
+priv const FACES_FIRST: f32 = 0.004
+
+priv fn vlist(v: Vec3) -> [f32; 3] { [v.x, v.y, v.z] }
+priv fn lvec(v: [f32; 3]) -> Vec3 { v3(v[0], v[1], v[2]) }
+
+@derive(Copy)
+priv struct Corner { u: f32 = 0.0, v: f32 = 0.0, gap: f32 = 0.0 }
+
+@derive(Copy)
+priv struct Outline { count: u64 = 0, corners: [Corner; 8] = [Corner {}; 8] }
+
+priv fn Outline.add(mut o: Outline, c: Corner) {
+    o.corners[o.count] = c
+    o.count += 1
+}
+
+priv fn Outline.take(mut o: Outline, idx: u64) -> Corner {
+    let c = o.corners[idx]
+    o.count -= 1
+    o.corners[idx] = o.corners[o.count]
+    c
+}
+
+/// Cuts away what lies past `limit` along u (`along_v = false`) or v (`along_v = true`), on the side of `sign`.
+priv fn cut(input: Outline, along_v: bool, sign: f32, limit: f32) -> Outline {
+    let out = Outline {}
+    for i in 0u64..input.count {
+        let p = input.corners[i]
+        let q = input.corners[if i + 1 < input.count { i + 1 } else { 0 }]
+        let vp = if along_v { p.v } else { p.u }
+        let vq = if along_v { q.v } else { q.u }
+        let dp = sign * vp - limit
+        let dq = sign * vq - limit
+        if dp <= 0.0 { out.add(p) }
+        if (dp <= 0.0) != (dq <= 0.0) {
+            let t = dp / (dp - dq)
+            out.add(Corner { u: p.u + (q.u - p.u) * t, v: p.v + (q.v - p.v) * t, gap: p.gap + (q.gap - p.gap) * t })
+        }
+    }
+    out
+}
+
+/// Keeps up to four corners that span the widest area, favouring deep overlap and keeping the choice steady.
+priv fn four_of(input: Outline, margin: f32) -> Outline {
+    let near = Outline {}
+    for i in 0u64..input.count {
+        if input.corners[i].gap <= margin { near.add(input.corners[i]) }
+    }
+    if near.count <= 4 { return near }
+    let bias: f32 = 0.95
+    let tol: f32 = MARGIN * MARGIN
+    let out = Outline {}
+
+    let best_i = near.count
+    let best: f32 = -std.f32.MAX
+    for i in 0u64..near.count {
+        let c = near.corners[i]
+        let score = -c.gap - 0.45359612 * c.u + 0.89120736 * c.v
+        if best_i == near.count || score > best + 0.05 * best.abs() {
+            best = score
+            best_i = i
+        }
+    }
+    out.add(near.take(best_i))
+
+    let a = out.corners[0]
+    best = 0.0
+    best_i = near.count
+    for i in 0u64..near.count {
+        let c = near.corners[i]
+        let du = c.u - a.u
+        let dv = c.v - a.v
+        let deep = most(0.0, -c.gap)
+        let score = du * du + dv * dv + 4.0 * deep * deep
+        if bias * score > best {
+            best = score
+            best_i = i
+        }
+    }
+    if best < tol || best_i == near.count { return out }
+    out.add(near.take(best_i))
+
+    let b = out.corners[1]
+    best = tol
+    best_i = near.count
+    let best_area: f32 = 0.0
+    let bau = b.u - a.u
+    let bav = b.v - a.v
+    for i in 0u64..near.count {
+        let c = near.corners[i]
+        let area = bau * (c.v - a.v) - bav * (c.u - a.u)
+        if bias * area.abs() >= best {
+            best = area.abs()
+            best_i = i
+            best_area = area
+        }
+    }
+    if best_i == near.count { return out }
+    out.add(near.take(best_i))
+
+    let c = out.corners[2]
+    best = tol
+    best_i = near.count
+    let sign: f32 = if best_area < 0.0 { -1.0 } else { 1.0 }
+    for i in 0u64..near.count {
+        let p = near.corners[i]
+        let u1 = sign * ((p.u - a.u) * bav - (p.v - a.v) * bau)
+        let u2 = sign * ((p.u - b.u) * (c.v - b.v) - (p.v - b.v) * (c.u - b.u))
+        let u3 = sign * ((p.u - c.u) * (a.v - c.v) - (p.v - c.v) * (a.u - c.u))
+        let score = most(u1, most(u2, u3))
+        if bias * score > best {
+            best = score
+            best_i = i
+        }
+    }
+    if best_i < near.count { out.add(near.take(best_i)) }
+    out
+}
+
+priv fn shared_face(box_half: [f32; 3], other: [f32; 3], to_other: [f32; 3], turn: [[f32; 3]; 3], k: u64, sign: f32) -> Outline {
+    let j = 0u64
+    for i in 1u64..3u64 {
+        if turn[k][i].abs() > turn[k][j].abs() { j = i }
+    }
+    let u = (k + 1) % 3
+    let v = (k + 2) % 3
+    let j1 = (j + 1) % 3
+    let j2 = (j + 2) % 3
+    let side = if sign * turn[k][j] > 0.0 { -other[j] } else { other[j] }
+    let face = Outline {}
+    let corners: [(f32, f32); 4] = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+    for (s1, s2) in corners {
+        let p0 = to_other[0] + turn[0][j] * side + turn[0][j1] * (s1 * other[j1]) + turn[0][j2] * (s2 * other[j2])
+        let p1 = to_other[1] + turn[1][j] * side + turn[1][j1] * (s1 * other[j1]) + turn[1][j2] * (s2 * other[j2])
+        let p2 = to_other[2] + turn[2][j] * side + turn[2][j1] * (s1 * other[j1]) + turn[2][j2] * (s2 * other[j2])
+        let pts: [f32; 3] = [p0, p1, p2]
+        face.add(Corner { u: pts[u], v: pts[v], gap: sign * pts[k] - box_half[k] })
+    }
+    for s in [-1.0f32, 1.0f32] {
+        face = cut(face, false, s, box_half[u])
+        face = cut(face, true, s, box_half[v])
+    }
+    four_of(face, MARGIN)
+}
+
+priv fn boxes(a: Body, b: Body, hint: i32, mut out: Manifold) -> bool {
+    let apart = b.at.minus(a.at)
+    let to_b = vlist(a.axes.to_local(apart))
+    let to_a = vlist(b.axes.to_local(apart).neg())
+    let ha = vlist(a.half)
+    let hb = vlist(b.half)
+    let turn: [[f32; 3]; 3] = [[0.0; 3]; 3]
+    let size: [[f32; 3]; 3] = [[0.0; 3]; 3]
+    for i in 0u64..3u64 {
+        for j in 0u64..3u64 {
+            let d = a.axes.col(i).dot(b.axes.col(j))
+            turn[i][j] = d
+            size[i][j] = d.abs()
+        }
+    }
+
+    let best_face: f32 = -std.f32.MAX
+    let face = 0u64
+    for i in 0u64..3u64 {
+        let gap = to_b[i].abs() - (ha[i] + hb[0] * size[i][0] + hb[1] * size[i][1] + hb[2] * size[i][2])
+        if gap > MARGIN { return false }
+        let score = gap + if i.to_i32() == hint { 0.005 } else { 0.0 }
+        if score > best_face {
+            best_face = score
+            face = i
+        }
+    }
+    for j in 0u64..3u64 {
+        let gap = to_a[j].abs() - (hb[j] + ha[0] * size[0][j] + ha[1] * size[1][j] + ha[2] * size[2][j])
+        if gap > MARGIN { return false }
+        let score = gap + if (3 + j.to_i32()) == hint { 0.005 } else { -FACES_FIRST }
+        if score > best_face {
+            best_face = score
+            face = 3 + j
+        }
+    }
+
+    let edge: f32 = -std.f32.MAX
+    let edge_a = 0u64
+    let edge_b = 0u64
+    for i in 0u64..3u64 {
+        for j in 0u64..3u64 {
+            let l2 = 1.0 - turn[i][j] * turn[i][j]
+            if l2 < 0.003 { continue }
+            let i1 = (i + 1) % 3
+            let i2 = (i + 2) % 3
+            let j1 = (j + 1) % 3
+            let j2 = (j + 2) % 3
+            let middle = (to_b[i2] * turn[i1][j] - to_b[i1] * turn[i2][j]).abs()
+            let span = ha[i1] * size[i2][j] + ha[i2] * size[i1][j] + hb[j1] * size[i][j2] + hb[j2] * size[i][j1]
+            let inv = 1.0 / l2.sqrt()
+            let gap = (middle - span) * inv
+            if gap > MARGIN { return false }
+            let limit = 0.1 / inv
+            if size[i1][j] <= limit || size[i2][j] <= limit || size[i][j1] <= limit || size[i][j2] <= limit { continue }
+            if gap > edge {
+                edge = gap
+                edge_a = i
+                edge_b = j
+            }
+        }
+    }
+
+    if edge > best_face + FACES_FIRST {
+        let ea = a.axes.col(edge_a)
+        let eb = b.axes.col(edge_b)
+        let n = ea.cross(eb).unit()
+        if n.dot(apart) < 0.0 { n = n.neg() }
+        let na = a.axes.to_local(n)
+        let nb = b.axes.to_local(n)
+        let pa = a.axes.mul_vec(v3(
+            if edge_a == 0 { 0.0 } else { std.f32.copysign(ha[0], na.x) },
+            if edge_a == 1 { 0.0 } else { std.f32.copysign(ha[1], na.y) },
+            if edge_a == 2 { 0.0 } else { std.f32.copysign(ha[2], na.z) },
+        ))
+        let pb = apart.minus(b.axes.mul_vec(v3(
+            if edge_b == 0 { 0.0 } else { std.f32.copysign(hb[0], nb.x) },
+            if edge_b == 1 { 0.0 } else { std.f32.copysign(hb[1], nb.y) },
+            if edge_b == 2 { 0.0 } else { std.f32.copysign(hb[2], nb.z) },
+        )))
+        let between = pb.minus(pa)
+        let cosine = turn[edge_a][edge_b]
+        let along_a = between.dot(ea)
+        let along_b = between.dot(eb)
+        let k = 1.0 / (1.0 - cosine * cosine)
+        let qa = pa.plus(ea.times((along_a - cosine * along_b) * k))
+        let qb = pb.plus(eb.times((cosine * along_a - along_b) * k))
+        let middle = qa.plus(qb).times(0.5)
+        out.normal = n
+        out.count = 1
+        out.axis = -1
+        out.points[0] = Point { from_a: middle, from_b: middle.minus(apart), gap: edge }
+        return true
+    }
+
+    let on_a = face < 3
+    let k = face % 3
+    let rbox = if on_a { a } else { b }
+    let sign: f32 = if (if on_a { to_b[k] } else { to_a[k] }) < 0.0 { -1.0 } else { 1.0 }
+    let back: [[f32; 3]; 3] = [[0.0; 3]; 3]
+    if !on_a {
+        for i in 0u64..3u64 {
+            for j in 0u64..3u64 { back[i][j] = turn[j][i] }
+        }
+    }
+    let shared = if on_a { shared_face(ha, hb, to_b, turn, k, sign) } else { shared_face(hb, ha, to_a, back, k, sign) }
+    if shared.count == 0 { return false }
+    out.normal = rbox.axes.col(k).times(if on_a { sign } else { -sign })
+    out.axis = face.to_i32()
+    out.count = 0
+    for i in 0u64..shared.count {
+        let c = shared.corners[i]
+        let place: [f32; 3] = [0.0; 3]
+        place[(k + 1) % 3] = c.u
+        place[(k + 2) % 3] = c.v
+        place[k] = sign * ((if on_a { ha[k] } else { hb[k] }) + c.gap * 0.5)
+        let p = rbox.axes.mul_vec(lvec(place))
+        out.points[out.count] = if on_a {
+            Point { from_a: p, from_b: p.minus(apart), gap: c.gap }
+        } else {
+            Point { from_a: p.plus(apart), from_b: p, gap: c.gap }
+        }
+        out.count += 1
+    }
+    true
+}
+
+priv fn ball_and_box(ball: Body, rbox: Body, approach: Vec3, ball_first: bool, mut out: Manifold) -> bool {
+    let middle = rbox.axes.to_local(ball.at.minus(rbox.at))
+    let radius = ball.half.x
+    let closest = v3(
+        least(most(middle.x, -rbox.half.x), rbox.half.x),
+        least(most(middle.y, -rbox.half.y), rbox.half.y),
+        least(most(middle.z, -rbox.half.z), rbox.half.z),
+    )
+    let off = middle.minus(closest)
+    let distance = vlen(off)
+    let n = Vec3 {}
+    let on_box = Vec3 {}
+    let gap: f32 = 0.0
+    if distance > 1e-6 {
+        let g = distance - radius
+        if g > MARGIN {
+            let path = rbox.axes.to_local(approach)
+            let from = vlist(middle)
+            let mv = vlist(path)
+            let half = vlist(rbox.half)
+            let enter: f32 = 0.0
+            let leave: f32 = 1.0
+            let axis = 3u64
+            for i in 0u64..3u64 {
+                let reach = half[i] + radius
+                if mv[i].abs() < 1e-9 {
+                    if from[i].abs() > reach { return false }
+                    continue
+                }
+                let side: f32 = if mv[i] < 0.0 { 1.0 } else { -1.0 }
+                let t0 = (side * reach - from[i]) / mv[i]
+                let t1 = (-side * reach - from[i]) / mv[i]
+                if t0 > enter {
+                    enter = t0
+                    axis = i
+                }
+                leave = least(leave, t1)
+            }
+            if axis == 3 || enter > leave { return false }
+            let side: f32 = if mv[axis] < 0.0 { 1.0 } else { -1.0 }
+            let normal_arr: [f32; 3] = [0.0; 3]
+            let place = vlist(middle.plus(path.times(enter)))
+            normal_arr[axis] = side
+            place[axis] = side * half[axis]
+            n = lvec(normal_arr)
+            on_box = lvec(place)
+            gap = side * from[axis] - half[axis] - radius
+        } else {
+            gap = g
+            n = off.times(1.0 / distance)
+            on_box = closest
+        }
+    } else {
+        let deep = rbox.half.minus(abs_v(middle))
+        let sx: f32 = if middle.x < 0.0 { -1.0 } else { 1.0 }
+        let sy: f32 = if middle.y < 0.0 { -1.0 } else { 1.0 }
+        let sz: f32 = if middle.z < 0.0 { -1.0 } else { 1.0 }
+        if deep.x <= deep.y && deep.x <= deep.z {
+            n = v3(sx, 0.0, 0.0)
+            gap = -deep.x - radius
+        } else if deep.y <= deep.z {
+            n = v3(0.0, sy, 0.0)
+            gap = -deep.y - radius
+        } else {
+            n = v3(0.0, 0.0, sz)
+            gap = -deep.z - radius
+        }
+        on_box = middle
+    }
+    let normal = rbox.axes.mul_vec(n)
+    let from_box = rbox.axes.mul_vec(on_box)
+    let from_ball = normal.times(-radius)
+    out.count = 1
+    out.normal = if ball_first { normal.neg() } else { normal }
+    out.points[0] = if ball_first {
+        Point { from_a: from_ball, from_b: from_box, gap }
+    } else {
+        Point { from_a: from_box, from_b: from_ball, gap }
+    }
+    true
+}
+
+priv fn balls(a: Body, b: Body, mut out: Manifold) -> bool {
+    let apart = b.at.minus(a.at)
+    let distance = vlen(apart)
+    let gap = distance - a.half.x - b.half.x
+    if gap > MARGIN { return false }
+    let n = if distance > 1e-6 { apart.times(1.0 / distance) } else { v3(0.0, 1.0, 0.0) }
+    out.normal = n
+    out.count = 1
+    out.points[0] = Point { from_a: n.times(a.half.x), from_b: n.times(-b.half.x), gap }
+    true
+}
+
+pub fn collide(a: Body, b: Body, approach: Vec3, hint: i32, mut out: Manifold) -> bool {
+    if a.ball && b.ball { return balls(a, b, mut out) }
+    if b.ball { return ball_and_box(b, a, approach, false, mut out) }
+    if a.ball { return ball_and_box(a, b, approach.neg(), true, mut out) }
+    boxes(a, b, hint, mut out)
+}
+
+pub fn collide_ground(b: Body, velocity: Vec3, mut out: Manifold) -> bool {
+    let margin = MARGIN + most(-velocity.y * STEP, 0.0)
+    if b.low.y > margin || b.at.x.abs() > 150.0 || b.at.z.abs() > 150.0 { return false }
+    out.normal = v3(0.0, 1.0, 0.0)
+    out.count = 0
+    out.axis = -1
+    if b.ball {
+        out.points[0] = Point { from_a: v3(b.at.x, 0.0, b.at.z), from_b: v3(0.0, -b.half.x, 0.0), gap: b.at.y - b.half.x }
+        out.count = 1
+        return true
+    }
+    let all = Outline {}
+    let x = b.axes.x.times(b.half.x)
+    let y = b.axes.y.times(b.half.y)
+    let z = b.axes.z.times(b.half.z)
+    for sx in [-1.0f32, 1.0f32] {
+        for sy in [-1.0f32, 1.0f32] {
+            for sz in [-1.0f32, 1.0f32] {
+                let p = b.at.plus(x.times(sx)).plus(y.times(sy)).plus(z.times(sz))
+                all.add(Corner { u: p.x, v: p.z, gap: p.y })
+            }
+        }
+    }
+    let corners = Outline {}
+    for _ in 0..4 {
+        let best = 0u64
+        for i in 1u64..all.count {
+            if all.corners[i].gap < all.corners[best].gap { best = i }
+        }
+        corners.add(all.take(best))
+    }
+    let low = four_of(corners, margin)
+    for i in 0u64..low.count {
+        let c = low.corners[i]
+        let p = v3(c.u, c.gap * 0.5, c.v)
+        out.points[out.count] = Point { from_a: p, from_b: p.minus(b.at), gap: c.gap }
+        out.count += 1
+    }
+    out.count > 0
+}
+
+pub fn meet(b: Body, from: Vec3, to: Vec3) -> f32 {
+    if b.ball {
+        let d = to.minus(from)
+        let o = from.minus(b.at)
+        let aa = d.dot(d)
+        let half_b = o.dot(d)
+        let c = o.dot(o) - b.half.x * b.half.x
+        let under = half_b * half_b - aa * c
+        if under < 0.0 || aa == 0.0 { return 2.0 }
+        let t = (-half_b - under.sqrt()) / aa
+        return if t < 0.0 { 2.0 } else { t }
+    }
+    let o = vlist(b.axes.to_local(from.minus(b.at)))
+    let d = vlist(b.axes.to_local(to.minus(from)))
+    let half = vlist(b.half)
+    let enter: f32 = -1.0
+    let leave: f32 = 2.0
+    for i in 0u64..3u64 {
+        if d[i].abs() < 1e-9 {
+            if o[i].abs() > half[i] { return 2.0 }
+            continue
+        }
+        let side: f32 = if d[i] < 0.0 { 1.0 } else { -1.0 }
+        enter = most(enter, (side * half[i] - o[i]) / d[i])
+        leave = least(leave, (-side * half[i] - o[i]) / d[i])
+    }
+    if enter < 0.0 || enter > leave { 2.0 } else { enter }
+}

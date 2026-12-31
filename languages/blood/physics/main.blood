@@ -1,0 +1,235 @@
+namespace bombard
+
+// The functions the game calls. The contract is in ../../CONTRACT.md.
+priv const MAX_REPORTS: u64 = 256
+
+pub extern service Out {
+    fn send(data: [f32]) = "phys_out"
+}
+
+priv struct Physics { world: World = World {}, out: Vec<f32> = [] }
+
+priv fn Physics.send(mut p: Physics, count: i32) -> i32 needs { Out } {
+    Out.send(p.out)
+    p.out.clear()
+    count
+}
+
+priv fn Physics.put(mut p: Physics, v: Vec3) {
+    p.out.push(v.x)
+    p.out.push(v.y)
+    p.out.push(v.z)
+}
+
+priv fn body_idx(s: i32) -> u64 { (s + 1).to_u64() }
+priv fn slot_of(body: u64) -> f32 { body.to_f32() - 1.0 }
+
+@export("phys_new")
+pub fn phys_new() -> u64 {
+    let h = std.hot.box_new(Physics {})
+    std.hot.with_box_mut<Physics, ()>(h) { mut p => p.world.reset() }
+    h
+}
+
+@export("phys_reset")
+pub fn phys_reset(h: u64) {
+    std.hot.with_box_mut<Physics, ()>(h) { mut p => p.world.reset() }
+}
+
+@export("phys_hold")
+pub fn phys_hold(h: u64, on: i32) {
+    std.hot.with_box_mut<Physics, ()>(h) { mut p => p.world.held = on != 0 }
+}
+
+@export("phys_box")
+pub fn phys_box(h: u64, x: f32, y: f32, z: f32, qx: f32, qy: f32, qz: f32, qw: f32, hx: f32, hy: f32, hz: f32, density: f32, friction: f32, strength: f32) -> i32 {
+    std.hot.with_box_mut<Physics, i32>(h) { mut p =>
+        let s = p.world.add(Body { at: v3(x, y, z), turn: Quat { x: qx, y: qy, z: qz, w: qw }, half: v3(hx, hy, hz), friction, strength }, density, Vec3 {})
+        assert(s >= 0)
+        s
+    }
+}
+
+@export("phys_chunk")
+pub fn phys_chunk(h: u64, from: i32, ox: f32, oy: f32, oz: f32, hx: f32, hy: f32, hz: f32, density: f32) -> i32 {
+    std.hot.with_box_mut<Physics, i32>(h) { mut p =>
+        if from >= 0 && p.world.is_live(body_idx(from)) {
+            p.world.add_chunk(body_idx(from), v3(ox, oy, oz), v3(hx, hy, hz), density)
+        } else {
+            -1
+        }
+    }
+}
+
+@export("phys_ball")
+pub fn phys_ball(h: u64, x: f32, y: f32, z: f32, vx: f32, vy: f32, vz: f32, radius: f32, density: f32, bounce: f32) -> i32 {
+    std.hot.with_box_mut<Physics, i32>(h) { mut p =>
+        p.world.add(Body { at: v3(x, y, z), half: v3(radius, radius, radius), ball: true, friction: 0.6, bounce }, density, v3(vx, vy, vz))
+    }
+}
+
+@export("phys_remove")
+pub fn phys_remove(h: u64, s: i32) {
+    std.hot.with_box_mut<Physics, ()>(h) { mut p =>
+        if s >= 0 && p.world.is_live(body_idx(s)) { p.world.remove(body_idx(s)) }
+    }
+}
+
+@export("phys_weld")
+pub fn phys_weld(h: u64, a: i32, b: i32, x: f32, y: f32, z: f32, force: f32, torque: f32, turn: f32) {
+    std.hot.with_box_mut<Physics, ()>(h) { mut p => p.world.join(body_idx(a), body_idx(b), v3(x, y, z), force, torque, turn, 0.0, -1) }
+}
+
+@export("phys_limb")
+pub fn phys_limb(h: u64, a: i32, b: i32, x: f32, y: f32, z: f32, force: f32, torque: f32, bend: f32, figure: i32) {
+    std.hot.with_box_mut<Physics, ()>(h) { mut p => p.world.join(body_idx(a), body_idx(b), v3(x, y, z), force, torque, 0.0, bend, figure) }
+}
+
+@export("phys_blast")
+pub fn phys_blast(h: u64, x: f32, y: f32, z: f32, radius: f32, impulse: f32) {
+    std.hot.with_box_mut<Physics, ()>(h) { mut p => p.world.blast(v3(x, y, z), radius, impulse) }
+}
+
+@export("phys_step")
+pub fn phys_step(h: u64) {
+    std.hot.with_box_mut<Physics, ()>(h) { mut p => p.world.step() }
+}
+
+@export("phys_awake")
+pub fn phys_awake(h: u64) -> i32 {
+    std.hot.with_box<Physics, i32>(h) { p => p.world.awake_count() }
+}
+
+@export("phys_broken")
+pub fn phys_broken(h: u64) -> i32 {
+    std.hot.with_box<Physics, i32>(h) { p => p.world.broken }
+}
+
+@export("phys_hits")
+pub fn phys_hits(h: u64) -> i32 needs { Out } {
+    std.hot.with_box_mut<Physics, i32>(h) { mut p =>
+        let n: i32 = 0
+        for i in 0u64..p.world.meetings.len() {
+            let m = p.world.meetings[i]
+            let a_shot = p.world.bodies[m.a].ball
+            let b_shot = p.world.bodies[m.b].ball
+            if a_shot == b_shot || n.to_u64() == MAX_REPORTS { continue }
+            p.put(m.place)
+            p.out.push(m.speed)
+            p.out.push(slot_of(if a_shot { m.a } else { m.b }))
+            p.out.push(if m.a == 0 { 0.0 } else { 1.0 })
+            n += 1
+        }
+        p.send(n)
+    }
+}
+
+@derive(Copy)
+priv struct KnockItem { energy: f32 = 0.0, m: Meeting = Meeting {} }
+
+@export("phys_knocks")
+pub fn phys_knocks(h: u64, count: i32) -> i32 needs { Out } {
+    std.hot.with_box_mut<Physics, i32>(h) { mut p =>
+        let cap = if count <= 0 { 0u64 } else if count.to_u64() > MAX_REPORTS { MAX_REPORTS } else { count.to_u64() }
+        let knocks: Vec<KnockItem> = []
+        for i in 0u64..p.world.meetings.len() {
+            let m = p.world.meetings[i]
+            let a = p.world.bodies[m.a]
+            let b = p.world.bodies[m.b]
+            if !b.live { continue }
+            let mass = if m.a == 0 || !a.live { b.mass } else { b.mass * a.mass / (b.mass + a.mass) }
+            let energy = 0.5 * mass * m.speed * m.speed
+            if cap == 0 { continue }
+            let k = knocks.len()
+            while k > 0 && knocks[k - 1].energy < energy { k -= 1 }
+            if k >= cap { continue }
+            if knocks.len() < cap { knocks.push(KnockItem {}) }
+            let j = knocks.len() - 1
+            while j > k {
+                knocks[j] = knocks[j - 1]
+                j -= 1
+            }
+            knocks[k] = KnockItem { energy, m }
+        }
+        for i in 0u64..knocks.len() {
+            let item = knocks[i]
+            p.put(item.m.place)
+            p.out.push(item.energy)
+            p.out.push(slot_of(item.m.b))
+            p.out.push(slot_of(item.m.a))
+        }
+        p.send(knocks.len().to_i32())
+    }
+}
+
+@export("phys_snapped")
+pub fn phys_snapped(h: u64) -> i32 needs { Out } {
+    std.hot.with_box_mut<Physics, i32>(h) { mut p =>
+        let at = p.world.snapped_at
+        let snapped = p.world.snapped
+        p.put(at)
+        p.send(snapped)
+    }
+}
+
+@export("phys_crushed")
+pub fn phys_crushed(h: u64) -> i32 needs { Out } {
+    std.hot.with_box_mut<Physics, i32>(h) { mut p =>
+        for i in 1u64..p.world.bodies.len() {
+            if p.world.held || p.out.len() >= MAX_REPORTS { break }
+            let b = p.world.bodies[i]
+            if b.live && b.awake && b.strength > 0.0 && b.load > b.strength { p.out.push(slot_of(i)) }
+        }
+        let n = p.out.len().to_i32()
+        p.send(n)
+    }
+}
+
+@export("phys_poses")
+pub fn phys_poses(h: u64) -> i32 needs { Out } {
+    std.hot.with_box_mut<Physics, i32>(h) { mut p =>
+        for i in 1u64..p.world.bodies.len() {
+            let b = p.world.bodies[i]
+            p.put(b.at)
+            p.out.push(b.turn.x)
+            p.out.push(b.turn.y)
+            p.out.push(b.turn.z)
+            p.out.push(b.turn.w)
+        }
+        let n = p.world.bodies.len().to_i32() - 1
+        p.send(n)
+    }
+}
+
+@export("phys_stress")
+pub fn phys_stress(h: u64) -> i32 needs { Out } {
+    std.hot.with_box_mut<Physics, i32>(h) { mut p =>
+        for i in 1u64..p.world.bodies.len() {
+            let b = p.world.bodies[i]
+            let s: f32 = if !b.live {
+                0.0
+            } else {
+                let c: f32 = if b.strength > 0.0 { b.load / b.strength } else { 0.0 }
+                if c > b.strain { c } else { b.strain }
+            }
+            p.out.push(s)
+        }
+        let n = p.world.bodies.len().to_i32() - 1
+        p.send(n)
+    }
+}
+
+@export("phys_ray")
+pub fn phys_ray(h: u64, ax: f32, ay: f32, az: f32, bx: f32, by: f32, bz: f32) -> i32 needs { Out } {
+    std.hot.with_box_mut<Physics, i32>(h) { mut p =>
+        match p.world.ray(v3(ax, ay, az), v3(bx, by, bz)) {
+            .Some(point) => {
+                p.put(point)
+                p.send(1)
+            }
+            .None => 0
+        }
+    }
+}
+
+pub fn main() {}

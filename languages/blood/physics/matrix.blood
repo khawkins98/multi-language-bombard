@@ -1,0 +1,109 @@
+namespace bombard
+
+// Rotations, symmetric matrices and float ordering.
+
+pub fn least(a: f32, b: f32) -> f32 { if a < b { a } else { b } }
+pub fn most(a: f32, b: f32) -> f32 { if a > b { a } else { b } }
+pub fn Vec3.neg(v: Vec3) -> Vec3 { v3(-v.x, -v.y, -v.z) }
+pub fn abs_v(v: Vec3) -> Vec3 { v3(v.x.abs(), v.y.abs(), v.z.abs()) }
+pub fn vlen(v: Vec3) -> f32 { v.dot(v).sqrt() }
+
+/// A rotation, by columns: where the axes of a turned part point.
+@derive(Copy)
+pub struct Axes { x: Vec3 = Vec3 {}, y: Vec3 = Vec3 {}, z: Vec3 = Vec3 {} }
+
+pub fn Axes.col(a: Axes, i: u64) -> Vec3 {
+    if i == 0 { a.x } else if i == 1 { a.y } else { a.z }
+}
+
+pub fn Axes.mul_vec(a: Axes, v: Vec3) -> Vec3 {
+    a.x.times(v.x).plus(a.y.times(v.y)).plus(a.z.times(v.z))
+}
+
+pub fn Axes.to_local(a: Axes, v: Vec3) -> Vec3 {
+    v3(a.x.dot(v), a.y.dot(v), a.z.dot(v))
+}
+
+pub fn axes_of(q: Quat) -> Axes {
+    let xx = q.x * q.x
+    let yy = q.y * q.y
+    let zz = q.z * q.z
+    let xy = q.x * q.y
+    let xz = q.x * q.z
+    let yz = q.y * q.z
+    let wx = q.w * q.x
+    let wy = q.w * q.y
+    let wz = q.w * q.z
+    Axes {
+        x: v3(1.0 - 2.0 * (yy + zz), 2.0 * (xy + wz), 2.0 * (xz - wy)),
+        y: v3(2.0 * (xy - wz), 1.0 - 2.0 * (xx + zz), 2.0 * (yz + wx)),
+        z: v3(2.0 * (xz + wy), 2.0 * (yz - wx), 1.0 - 2.0 * (xx + yy)),
+    }
+}
+
+pub fn mul_quat(a: Quat, b: Quat) -> Quat {
+    Quat {
+        x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+        y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+        z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+        w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+    }
+}
+
+pub fn reversed_quat(q: Quat) -> Quat { Quat { x: -q.x, y: -q.y, z: -q.z, w: q.w } }
+
+pub fn unit_quat(q: Quat) -> Quat {
+    let k: f32 = 1.0 / (q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w).sqrt()
+    Quat { x: q.x * k, y: q.y * k, z: q.z * k, w: q.w * k }
+}
+
+/// A symmetric matrix, such as how hard something is to turn.
+@derive(Copy)
+pub struct Sym3 { xx: f32 = 0.0, yy: f32 = 0.0, zz: f32 = 0.0, xy: f32 = 0.0, xz: f32 = 0.0, yz: f32 = 0.0 }
+
+pub fn Sym3.mul_vec(m: Sym3, v: Vec3) -> Vec3 {
+    v3(m.xx * v.x + m.xy * v.y + m.xz * v.z, m.xy * v.x + m.yy * v.y + m.yz * v.z, m.xz * v.x + m.yz * v.y + m.zz * v.z)
+}
+
+pub fn Sym3.plus(a: Sym3, b: Sym3) -> Sym3 {
+    Sym3 { xx: a.xx + b.xx, yy: a.yy + b.yy, zz: a.zz + b.zz, xy: a.xy + b.xy, xz: a.xz + b.xz, yz: a.yz + b.yz }
+}
+
+pub fn inverse_sym(m: Sym3) -> Sym3 {
+    let xx = m.yy * m.zz - m.yz * m.yz
+    let xy = m.xz * m.yz - m.xy * m.zz
+    let xz = m.xy * m.yz - m.xz * m.yy
+    let d = m.xx * xx + m.xy * xy + m.xz * xz
+    let k: f32 = if d > 0.0 { 1.0 / d } else { 0.0 }
+    Sym3 {
+        xx: xx * k,
+        yy: (m.xx * m.zz - m.xz * m.xz) * k,
+        zz: (m.xx * m.yy - m.xy * m.xy) * k,
+        xy: xy * k,
+        xz: xz * k,
+        yz: (m.xy * m.xz - m.xx * m.yz) * k,
+    }
+}
+
+/// `d` along each axis of a turned part, as seen from the world.
+pub fn turned(a: Axes, d: Vec3) -> Sym3 {
+    let x = a.x.times(d.x)
+    let y = a.y.times(d.y)
+    let z = a.z.times(d.z)
+    Sym3 {
+        xx: x.x * a.x.x + y.x * a.y.x + z.x * a.z.x,
+        yy: x.y * a.x.y + y.y * a.y.y + z.y * a.z.y,
+        zz: x.z * a.x.z + y.z * a.y.z + z.z * a.z.z,
+        xy: x.x * a.x.y + y.x * a.y.y + z.x * a.z.y,
+        xz: x.x * a.x.z + y.x * a.y.z + z.x * a.z.z,
+        yz: x.y * a.x.z + y.y * a.y.z + z.y * a.z.z,
+    }
+}
+
+/// How much a push at `r` from the middle moves that same point by turning the part.
+pub fn at_arm(inertia: Sym3, r: Vec3) -> Sym3 {
+    let x = inertia.mul_vec(v3(0.0, r.z, -r.y)).cross(r)
+    let y = inertia.mul_vec(v3(-r.z, 0.0, r.x)).cross(r)
+    let z = inertia.mul_vec(v3(r.y, -r.x, 0.0)).cross(r)
+    Sym3 { xx: x.x, yy: y.y, zz: z.z, xy: x.y, xz: x.z, yz: y.z }
+}
