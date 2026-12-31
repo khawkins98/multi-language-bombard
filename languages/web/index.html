@@ -38,12 +38,13 @@
 <dialog id="compare" aria-labelledby="compare-title">
   <h1 id="compare-title">The same game, three times</h1>
   <p>Each language has its own code for the game, the physics and the graphics. Given the same shots, all three agree
-    to the last bit. Box3D uses SIMD; our own engines are plain scalar code.</p>
+    to the last bit. Box3D is an established physics engine, written to work on four numbers at a time. Ours are written to work
+    on one.</p>
   <div class="scroll"><table>
     <thead><tr><td></td><th scope="col">Blood</th><th scope="col">C++</th><th scope="col">Rust</th></tr></thead>
     <tbody id="results"></tbody>
   </table></div>
-  <p id="how">Times each part alone and the full mix on a siege and a manor, and takes about half a minute on a laptop.</p>
+  <p id="how">Times each part alone, then all three together. It takes about a minute on a laptop.</p>
   <div class="row">
     <button id="run" class="strong">Time them on this device</button>
     <button id="close">Back to the game</button>
