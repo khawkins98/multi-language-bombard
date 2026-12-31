@@ -12,7 +12,8 @@ as Godot or Three.js, so it draws its own graphics.
 
 ## Where to go
 
-- [Engine research](docs/research.md): what was tested, the three ways to build
-  this, and the proposed order of work.
+- [Design](docs/design.md): how the game plays, how it is built and the order of work.
+  It is proposed, not yet approved.
+- [Engine research](docs/research.md): what was tested and what it showed.
 - [Contributing](CONTRIBUTING.md): commit messages, pull requests and where each
   piece of documentation lives.

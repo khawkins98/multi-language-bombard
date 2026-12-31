@@ -31,6 +31,7 @@ one home; link to it instead of repeating it.
 | What the game is, and how to play it | [README.md](README.md) |
 | Commit, pull request and documentation rules | This file |
 | Instructions for coding agents | [AGENTS.md](AGENTS.md) |
+| How the game plays, how it is built and the order of work | [docs/design.md](docs/design.md) |
 | Dated engine research and measurements | [docs/research.md](docs/research.md) |
 
 Describe how things work now, and replace stale guidance instead of adding history

@@ -4,8 +4,8 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) for commit, pull request and documentati
 rules. Use the `contribution-conventions` and `documentation-refactoring` skills
 from [Reader First](https://github.com/khawkins98/reader-first) for that work.
 
-The project is in planning. [docs/research.md](docs/research.md) lists options that
-are proposed, not agreed. Do not start game code until Ken has chosen one and
-approved a design.
+The project is in planning. Ken has chosen Blood with Box3D. [docs/design.md](docs/design.md)
+is proposed, not approved: do not start game code until Ken approves it. Code on the
+`spike/phone-test` branch is a throwaway test, not the start of the game.
 
 Do not push, publish or create a remote unless Ken asks.

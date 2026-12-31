@@ -1,7 +1,8 @@
 # Engine research, 30 December 2026
 
-A dated record of what was checked before choosing how to build Bombard. The build
-approach and the order of work below are **proposed, not agreed**.
+A dated record of what was checked before choosing how to build Bombard. Ken chose
+Blood with Box3D on 31 December 2026. [The design](design.md) holds the current plan and
+order of work; this page keeps the evidence.
 
 ## The three ways to build it
 
@@ -22,7 +23,8 @@ If Blood becomes a blocker, the Box3D code and the shaders can carry over to C++
 ## What was tested
 
 All of this ran on an Apple M5 Mac in Node.js, using throwaway code outside this
-repository. Nothing has run on a phone or drawn a picture yet.
+repository, before anything drew a picture. For that, see
+[Blood drawing in a browser](#blood-drawing-in-a-browser-31-december-2026).
 
 **Blood can drive Box3D in the browser format.** Blood 0.0.28 and Box3D (commit
 `804557e`, built with Emscripten 5.0.7) link into one WebAssembly file of 469 KB,
@@ -74,15 +76,66 @@ Two houses, two towers and a bridge together make 895 parts. Under five shots, t
 scene averages 1.2 to 1.5 ms a step, with a 95th percentile of about 3 ms and single
 steps up to 30 ms. The cause of those spikes is still unknown.
 
+## Blood drawing in a browser, 31 December 2026
+
+A throwaway phone test has one cannon, a stone tower and a timber bridge in plain grey.
+Blood runs the rules and the WebGL 2 drawing, and Box3D runs the physics. The code is on
+the local `spike/phone-test` branch, in `spikes/phone-test/`.
+
+It holds 60 frames a second in Chromium and in WebKit, Safari's engine, on the same Mac
+when quiet. **No real phone has run it yet.**
+
+| Parts at start | Most moving at once | Average physics | Longest physics frame |
+| ---: | ---: | ---: | ---: |
+| 411 | 493 | 1.0 ms | 3.1 ms |
+| 731 | 977 | 0.8 ms | 3 ms |
+| 1,691 | 1,471 | 0.9 ms | 2 ms |
+
+The 15 to 50 ms spikes from the earlier tests do not appear here. That points to the busy
+Mac as their cause, but does not prove it.
+
+### Where you aim matters
+
+The same build, run without a screen, fires three shots at the tower twelve times per
+plan. Each try varies the aim by up to 35 cm and the timing by up to 0.2 seconds. The
+figures are the share of the tower's height total that is lost; the corner plan passes
+100% because the tower also brings down part of the bridge. Shots land 1 m up for the
+base, 5 m for the middle and 8 m for the top, and are spread 80 cm either side of centre.
+The script is `aim-check.mjs` on the spike branch.
+
+| Plan | Share lost, lowest to highest |
+| --- | --- |
+| Base, one spot, iron | 2 to 4% |
+| Top, iron | 4 to 27% |
+| Middle, iron | 60 to 72% |
+| Base, spread out, iron | 3 to 4% in four tries, 83 to 89% in eight |
+| Base, spread out, boulder | 20% in one try, 82 to 89% in eleven |
+| One corner of the base, iron | 2 to 4% in four tries, 107 to 111% in eight |
+
+Here a boulder cracks stone within 2 m, as an iron ball does. That makes it simply better,
+and even three boulders at one spot fell the tower in five of twelve tries. Cutting its
+radius to 1.2 m, in a temporary copy, gives each shot its own job:
+
+| Plan, with boulders that crack 1.2 m | Share lost, lowest to highest |
+| --- | --- |
+| Base, one spot, boulder | 0 to 2% |
+| Base, spread out, boulder | 0 to 3% |
+| Middle, boulder | 6 to 40% in eight tries, 72 to 73% in four |
+| Top, boulder | 28 to 40% in eleven tries, 61% in one |
+| Base, two iron balls, then a boulder in the centre | 13% in one try, 87 to 91% in eleven |
+
+Repeating the same shots at the same steps gives exactly the same result.
+
 ## Notes for linking Box3D into Blood
 
 - Build Box3D as a static library with Emscripten, then list `box3d` and
   `compiler_rt` under `libs` in `package.blood`, with `--allow-undefined`.
 - Do not also link Emscripten's C library. Blood supplies parts of it, and the
   duplicates stop the link.
-- Eight functions are left for the page to supply: `vsnprintf`, `iprintf`,
-  `aligned_alloc`, `remainderf`, `emscripten_get_now`, `sem_init`, `sem_wait` and
-  `sem_post`. The test only called `aligned_alloc` and `emscripten_get_now`.
+- Blood does not supply `vsnprintf`, `iprintf`, `aligned_alloc`, `remainderf`,
+  `emscripten_get_now`, `sem_init`, `sem_wait`, `sem_post` or `sem_destroy`. The phone
+  test defines small versions in its C file.
+- Give Box3D aligned memory with `b3SetAllocator`; do not rely on `malloc` for it.
 - Point `BLOOD_CC` and `BLOOD_WASM_LD` at the `clang` and `wasm-ld` in Emscripten's
   `upstream/bin` folder. A Blood WebAssembly build uses one thread.
 
@@ -131,13 +184,3 @@ of pages reloading under memory pressure is still open.
 | [game-engine](https://github.com/github/awesome-copilot/tree/main/skills/game-engine) | Wrong fit: it covers JavaScript and libraries such as Phaser and Three.js. |
 | `buruviqis88/agent-skills-kit` (`webgl`) | Avoid. The directory lists about 7,000 installs, but its GitHub repository is not publicly available, so it cannot be reviewed. |
 | Community Blood skills | Avoid for now. Each has fewer than 10 installs, and the official one covers the same ground. |
-
-## Proposed order of work
-
-1. **Phone test.** Grey blocks, one cannonball and a frame timer, opened on a real
-   phone. This sets the block limit and shows whether Blood's drawing calls work.
-2. **The shot.** First-person aiming by mouse and touch, holding to charge, recoil and
-   a cannonball that feels heavy.
-3. **The look.** Light, one shadow map, dust and debris.
-4. **The game.** A few levels of houses, towers and bridges, projectiles to unlock,
-   sound and a quick restart.
