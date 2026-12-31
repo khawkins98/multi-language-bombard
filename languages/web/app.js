@@ -568,13 +568,15 @@ $("fire").addEventListener("pointerdown", (e) => { if (e.button === 0) fire(); }
 $("fire").addEventListener("click", (e) => { if (e.detail === 0) fire(); }); // Keyboard and assistive technology.
 
 addEventListener("keydown", (e) => {
-    if ($("compare").open || !ready() || e.metaKey || e.ctrlKey || e.altKey || e.target.matches("button, select, input, textarea")) return;
+    if ($("compare").open || !ready() || e.metaKey || e.ctrlKey || e.altKey) return;
     const k = e.key.toLowerCase();
     if (k === "w" || k === "a" || k === "s" || k === "d") {
+        if (e.target.matches('select, textarea, input:not([type="checkbox"])')) return;
         keys.add(k);
         e.preventDefault();
         return;
     }
+    if (e.target.matches("button, select, input, textarea")) return;
     const turn = { ArrowLeft: [-0.02, 0], ArrowRight: [0.02, 0], ArrowUp: [0, 0.015], ArrowDown: [0, -0.015] }[e.key];
     if (turn) player("turn", ...turn);
     else if (e.key === " " && !e.repeat) fire();

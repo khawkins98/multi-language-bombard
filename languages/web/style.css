@@ -83,6 +83,7 @@ body[data-split="true"] footer {
   background: #e4e7ec;
 }
 body[data-split="true"] header {
+  order: -1;
   padding-top: max(8px, env(safe-area-inset-top));
   border-bottom: 1px solid var(--line);
 }
