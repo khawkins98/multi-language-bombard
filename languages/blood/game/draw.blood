@@ -41,7 +41,8 @@ pub fn DrawingList.draw(mut l: DrawingList, g: Game, show_stress: bool) needs { 
     l.things.push(Thing { at: v3(0.0, -1.0, 0.0), half: v3(150.0, 1.0, 150.0), shade: 0.66, look: Look.Ground.number() })
     l.put_cannon(g)
     l.stress = Vec.filled(g.parts.len(), Stress {})
-    if show_stress { Phys.stress(mut l.stress) }
+    Phys.stress(mut l.stress)
+    let no_stress = Vec3 { x: NO_STRESS, y: NO_STRESS, z: NO_STRESS }
     for i in 0..g.parts.len() {
         let part = g.parts[i]
         if !part.live { continue }
@@ -55,8 +56,10 @@ pub fn DrawingList.draw(mut l: DrawingList, g: Game, show_stress: bool) needs { 
             shade: part.shade,
             shape,
             look: part.look.number(),
-            stress_neg: st.neg,
-            stress_pos: st.pos,
+            stress_neg: if show_stress { st.neg } else { no_stress },
+            stress_pos: if show_stress { st.pos } else { no_stress },
+            stress_mid: if show_stress { st.mid } else { 0.0 },
+            damage: st.damage,
         })
     }
     let eye = v3(g.eye.x - sin(g.yaw) * (g.kick * 0.12), g.eye.y + g.kick * 0.04, g.eye.z + cos(g.yaw) * (g.kick * 0.12))

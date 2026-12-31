@@ -2,8 +2,8 @@ namespace bombard
 
 // The graphics module written in Blood. The contract is in ../../CONTRACT.md.
 priv const SHADOW_SIZE: i32 = 2048
-priv const THING: u64 = 19
-priv const INST: u64 = 20
+priv const THING: u64 = 21
+priv const INST: u64 = 22
 priv const CUBE_CORNERS: i32 = 36
 priv const RINGS: i32 = 12
 priv const SIDES: i32 = 18
@@ -203,8 +203,8 @@ priv fn draw_batch(first: i32, count: i32, from: i32, n: i32) needs { Gl } {
     Gl.vertex_attrib_pointer(3, 4, FLOAT, 0, stride, start + 12)
     Gl.vertex_attrib_pointer(4, 3, FLOAT, 0, stride, start + 28)
     Gl.vertex_attrib_pointer(5, 4, FLOAT, 0, stride, start + 40)
-    Gl.vertex_attrib_pointer(6, 3, FLOAT, 0, stride, start + 56)
-    Gl.vertex_attrib_pointer(7, 3, FLOAT, 0, stride, start + 68)
+    Gl.vertex_attrib_pointer(6, 4, FLOAT, 0, stride, start + 56)
+    Gl.vertex_attrib_pointer(7, 4, FLOAT, 0, stride, start + 72)
     Gl.draw_arrays_instanced(TRIANGLES, first, count, n)
 }
 
@@ -219,7 +219,10 @@ priv fn Graphics.put(mut g: Graphics, to: u64, from: u64, paint: [f32; 3]) {
         for c in 0u64..3 { g.list[to + 10 + c] = TINTS[ti][c] * shade }
     }
     g.list[to + 13] = if kind == LOOK_GLASS { GLASS_ALPHA } else { 1.0 }
-    for c in 0u64..6 { g.list[to + 14 + c] = g.input[from + 13 + c] }
+    for c in 0u64..3 { g.list[to + 14 + c] = g.input[from + 13 + c] }
+    g.list[to + 17] = g.input[from + 19]
+    for c in 0u64..3 { g.list[to + 18 + c] = g.input[from + 16 + c] }
+    g.list[to + 21] = g.input[from + 20]
 }
 
 priv fn Graphics.frame(mut g: Graphics, count: i32, width: i32, height: i32) needs { GfxIo, Gl } {

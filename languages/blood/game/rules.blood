@@ -62,6 +62,8 @@ pub struct Part {
     live: bool = true
     /// A shot that has already done its damage.
     spent: bool = false
+    /// Fracture generation (0 original, 2 rubble).
+    gen: u32 = 0
 }
 
 @derive(Copy, Eq)
@@ -248,11 +250,11 @@ pub fn Game.fire(mut g: Game) -> bool needs { Phys, Speaker } {
 // ---------------------------------------------------------------- damage
 
 /// Adds a smaller piece of a part, if there is room for it.
-priv fn Game.add_chunk(mut g: Game, slot: u64, at: Vec3, half: Vec3) needs { Phys } {
+priv fn Game.add_chunk(mut g: Game, slot: u64, at: Vec3, half: Vec3, spall: f32) needs { Phys } {
     let part = g.parts[slot]
     let density = part.material.spec().density
-    if Phys.chunk(slot.to_i32(), at.x, at.y, at.z, half.x, half.y, half.z, density) >= 0 {
-        g.parts.push(Part { half, mass: 8.0 * half.x * half.y * half.z * density, material: .Rubble, ..part })
+    if Phys.chunk(slot.to_i32(), at.x, at.y, at.z, half.x, half.y, half.z, density, 0.0, spall) >= 0 {
+        g.parts.push(Part { half, mass: 8.0 * half.x * half.y * half.z * density, material: .Rubble, gen: 2, ..part })
     }
 }
 
@@ -265,14 +267,14 @@ priv fn Game.remove(mut g: Game, slot: u64) needs { Phys } {
 priv fn piece(i: i32, n: i32, half: f32) -> f32 { (2 * i + 1 - n).to_f32() * half }
 
 /// Swaps a part for a grid of smaller pieces of itself.
-priv fn Game.split(mut g: Game, slot: u64, nx: i32, ny: i32, nz: i32) needs { Phys } {
+priv fn Game.split(mut g: Game, slot: u64, nx: i32, ny: i32, nz: i32, spall: f32) needs { Phys } {
     let whole = g.parts[slot].half
     let half = v3(whole.x / nx.to_f32(), whole.y / ny.to_f32(), whole.z / nz.to_f32())
     // A little space, so the pieces do not start out pressed together.
     let small = half.times(0.96)
     for x in 0..nx {
         for y in 0..ny {
-            for z in 0..nz { g.add_chunk(slot, v3(piece(x, nx, half.x), piece(y, ny, half.y), piece(z, nz, half.z)), small) }
+            for z in 0..nz { g.add_chunk(slot, v3(piece(x, nx, half.x), piece(y, ny, half.y), piece(z, nz, half.z)), small, spall) }
         }
     }
     g.remove(slot)
@@ -281,7 +283,7 @@ priv fn Game.split(mut g: Game, slot: u64, nx: i32, ny: i32, nz: i32) needs { Ph
 /// Breaks a brick or a pane in two along its length, and into this many layers.
 priv fn Game.halve(mut g: Game, slot: u64, layers: i32) needs { Phys } {
     let half = g.parts[slot].half
-    if half.x > half.z { g.split(slot, 2, layers, 1) } else { g.split(slot, 1, layers, 2) }
+    if half.x > half.z { g.split(slot, 2, layers, 1, 0.0) } else { g.split(slot, 1, layers, 2, 0.0) }
 }
 
 /// Breaks each stone block or brick near a point.
@@ -295,7 +297,7 @@ priv fn Game.crack(mut g: Game, at: Vec3, radius: f32) needs { Phys, Speaker } {
         if part.material == Material.Brick {
             g.halve(i, 1)
         } else {
-            for (x, y) in [(-0.11f32, -0.11f32), (0.11, -0.11), (-0.11, 0.11), (0.11, 0.11)] { g.add_chunk(i, v3(x, y, 0.0), v3(0.1, 0.1, 0.1)) }
+            for (x, y) in [(-0.11f32, -0.11f32), (0.11, -0.11), (-0.11, 0.11), (0.11, 0.11)] { g.add_chunk(i, v3(x, y, 0.0), v3(0.1, 0.1, 0.1), 0.0) }
             g.remove(i)
         }
         g.cracked += 1
@@ -337,31 +339,54 @@ priv fn vec_set(mut v: Vec3, axis: u64, val: f32) {
     if axis == 0 { v.x = val } else if axis == 1 { v.y = val } else { v.z = val }
 }
 
-/// Splits a brick or timber beam at `t` in [-0.6, 0.6] along `axis` into two rubble pieces.
-priv fn Game.split_at(mut g: Game, slot: u64, axis: u64, t: f32) needs { Phys } {
-    let whole = g.parts[slot].half
+/// Splits a masonry or timber part at `t` in [-0.6, 0.6] along `axis`, optionally transferring structural joints.
+priv fn Game.split_at(mut g: Game, slot: u64, axis: u64, t: f32, transfer_joints: bool) needs { Phys } {
+    let part = g.parts[slot]
+    let spec = part.material.spec()
+    let whole = part.half
     let big = vec_get(whole, axis)
     let hs: [f32; 2] = [0.5 * (1.0 + t) * big, 0.5 * (1.0 - t) * big]
     let os: [f32; 2] = [0.5 * (t - 1.0) * big, 0.5 * (t + 1.0) * big]
+    let allow_resplit = transfer_joints && (part.gen + 1 < 2) && (g.parts.len() < 10000)
+    let children: [i32; 2] = [-1, -1]
     for k in 0u64..2 {
         let offset = Vec3 {}
         vec_set(mut offset, axis, os[k])
         let half_k = whole
         vec_set(mut half_k, axis, hs[k])
         let small = half_k.times(0.96)
-        g.add_chunk(slot, offset, small)
+        let child_big = std.f32.max(small.x, std.f32.max(small.y, small.z))
+        let keep_mat = allow_resplit && child_big >= 0.35
+        let strength: f32 = if keep_mat { spec.strength } else { 0.0 }
+        let c = Phys.chunk(slot.to_i32(), offset.x, offset.y, offset.z, small.x, small.y, small.z, spec.density, strength, 0.0)
+        children[k] = c
+        if c >= 0 {
+            g.parts.push(Part {
+                half: small,
+                mass: 8.0 * small.x * small.y * small.z * spec.density,
+                shade: part.shade,
+                material: if keep_mat { part.material } else { .Rubble },
+                look: part.look,
+                gen: if keep_mat { part.gen + 1 } else { 2 },
+            })
+        }
+    }
+    if transfer_joints {
+        Phys.transfer_joints(slot.to_i32(), children[0], children[1], axis.to_i32(), t * big)
     }
     g.remove(slot)
 }
 
-/// Glass shatters, bricks break, and long timber beams snap when the load passes their strength.
+/// Glass shatters, brick and stone crush or split, and timber beams snap when load, flexural/shear ratio or fatigue reaches 1.0.
 priv fn Game.take_crushed(mut g: Game) needs { Phys, Speaker } {
     let crushed: [Crushed; 256] = [Crushed {}; 256]
     let n = Phys.crushed(mut crushed).to_u64()
     let panes: u32 = 0
     let beams: u32 = 0
+    let crushed_masonry: u32 = 0
     let last_glass = Vec3 {}
     let last_beam = Vec3 {}
+    let last_masonry = Vec3 {}
     for rec in crushed[..n] {
         let slot = rec.slot.to_u64()
         if !g.parts[slot].live { continue }
@@ -371,15 +396,31 @@ priv fn Game.take_crushed(mut g: Game) needs { Phys, Speaker } {
                 panes += 1
                 last_glass = g.poses[slot].at
             }
-            .Brick => {
-                let axis = long_axis(g.parts[slot].half)
-                g.split_at(slot, axis, rec.along)
-                g.cracked += 1
+            .Brick | .Stone => {
+                let whole = g.parts[slot].half
+                if rec.mode > 0.5 && g.parts.len() < 10000 {
+                    let min_axis: u64 = if whole.x <= whole.y && whole.x <= whole.z { 0 } else if whole.y <= whole.z { 1 } else { 2 }
+                    let nx: i32 = if min_axis == 0 { 1 } else { 2 }
+                    let ny: i32 = if min_axis == 1 { 1 } else { 2 }
+                    let nz: i32 = if min_axis == 2 { 1 } else { 2 }
+                    g.split(slot, nx, ny, nz, 1.8)
+                    g.cracked += 1
+                    crushed_masonry += 1
+                    last_masonry = g.poses[slot].at
+                } else {
+                    let axis = long_axis(whole)
+                    if vec_get(whole, axis) >= 0.2 {
+                        g.split_at(slot, axis, rec.along, true)
+                        g.cracked += 1
+                        crushed_masonry += 1
+                        last_masonry = g.poses[slot].at
+                    }
+                }
             }
             .Timber => {
                 let axis = long_axis(g.parts[slot].half)
-                if vec_get(g.parts[slot].half, axis) >= 0.4 {
-                    g.split_at(slot, axis, rec.along)
+                if vec_get(g.parts[slot].half, axis) >= 0.35 {
+                    g.split_at(slot, axis, rec.along, true)
                     beams += 1
                     last_beam = g.poses[slot].at
                 }
@@ -389,6 +430,7 @@ priv fn Game.take_crushed(mut g: Game) needs { Phys, Speaker } {
     }
     if panes > 0 { play(.Glass, 3000.0 * panes.to_f32(), last_glass) }
     if beams > 0 { play(.Snap, 5000.0 * beams.to_f32(), last_beam) }
+    if crushed_masonry > 0 { play(.Crack, 12000.0 * crushed_masonry.to_f32(), last_masonry) }
 }
 
 priv fn Game.burn_fuses(mut g: Game) needs { Phys, Speaker } {
