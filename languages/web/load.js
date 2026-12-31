@@ -7,13 +7,13 @@ import { SHADERS } from "./shaders.js";
 
 export const NAMES = { blood: "Blood", cpp: "C++", rust: "Rust", js: "JavaScript" };
 /** What each part can be. All but the JavaScript graphics are files called <part>-<choice>.wasm. */
-export const PARTS = { game: ["blood", "cpp", "rust"], physics: ["blood", "cpp", "rust"], graphics: ["js", "blood", "cpp", "rust"] };
+export const PARTS = { game: ["blood", "cpp", "rust"], physics: ["blood", "cpp", "rust"], graphics: ["blood", "cpp", "rust", "js"] };
 export const LEVELS = ["Cottage", "Footbridge", "Watchtower", "Siege", "Small manor", "Manor", "Great manor"];
 export const SHOTS = ["Iron ball", "Boulder", "Bomb", "Bouncy ball", "Grapeshot"];
 export const SOUNDS = ["fire", "timber", "stone", "ground", "bounce", "snap", "crack", "blast", "glass"];
 export const PHASE = { settling: 0, playing: 1, ending: 2, finished: 3 };
-export const THING = 14;
-const READ = ["phase", "score", "stars", "shots", "bombs", "reload", "parts", "moving", "broken", "cracked", "ringX", "ringY", "ringZ", "dummies", "down"];
+export const THING = 19;
+const READ = ["phase", "score", "stars", "shots", "bombs", "reload", "parts", "moving", "broken", "cracked", "ringX", "ringY", "ringZ", "dummies", "down", "eyeX", "eyeY", "eyeZ", "yaw", "pitch"];
 
 /** Starts a module from its bytes or a compiled WebAssembly.Module. `imports` receives a function that reads its memory as floats. */
 export async function open(wasm, imports) {
@@ -46,7 +46,7 @@ export async function loadPhysics(wasm) {
     return { x, h, memory: size, into: (array) => (target = array), step: () => x.phys_step(h) };
 }
 
-const REPORTS = { phys_hits: 6, phys_knocks: 6, phys_crushed: 1, phys_poses: 7, phys_stress: 1 };
+const REPORTS = { phys_hits: 6, phys_knocks: 6, phys_crushed: 2, phys_poses: 7, phys_stress: 6 };
 const ORDERS = ["phys_reset", "phys_hold", "phys_box", "phys_chunk", "phys_ball", "phys_remove", "phys_weld", "phys_limb", "phys_blast", "phys_awake", "phys_broken"];
 
 /**
@@ -81,6 +81,7 @@ export async function loadGame(wasm, physics, graphics, play = () => {}) {
         },
         drawWith: (other) => (seat.graphics = other),
         turn: (dx, dy) => x.game_turn(h, dx, dy),
+        move: (f, r) => x.game_move(h, f, r),
         aimAt: (px, py, pz) => x.game_aim_at(h, px, py, pz),
         pick: (shot) => x.game_pick(h, shot),
         fire: () => x.game_fire(h) !== 0,
@@ -96,7 +97,7 @@ const utf8 = new TextDecoder();
 export async function loadGraphics(wasm, gl) {
     let current = null;
     const placed = new Float32Array(2);
-    const objs = [null], put = (obj) => objs.push(obj) - 1;
+    const objs = [null], kinds = [null], put = (obj, kind = null) => (kinds.push(kind), objs.push(obj) - 1);
     const { x, size } = await open(wasm, ({ floats, bytes }) => ({
         gfx_in: (ptr, len) => {
             const dst = floats(ptr, len);
@@ -119,16 +120,16 @@ export async function loadGraphics(wasm, gl) {
             gl.attachShader(p, compile(gl.FRAGMENT_SHADER, SHADERS[fs]));
             gl.linkProgram(p);
             if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(`The shaders do not link. ${gl.getProgramInfoLog(p)}`);
-            return put(p);
+            return put(p, "program");
         },
         gl_uniform: (prog, ptr, len) => {
             const loc = gl.getUniformLocation(objs[prog], utf8.decode(bytes(ptr, len)));
             return loc ? put(loc) : -1;
         },
-        gl_create_texture: () => put(gl.createTexture()),
-        gl_create_framebuffer: () => put(gl.createFramebuffer()),
-        gl_create_buffer: () => put(gl.createBuffer()),
-        gl_create_vertex_array: () => put(gl.createVertexArray()),
+        gl_create_texture: () => put(gl.createTexture(), "texture"),
+        gl_create_framebuffer: () => put(gl.createFramebuffer(), "framebuffer"),
+        gl_create_buffer: () => put(gl.createBuffer(), "buffer"),
+        gl_create_vertex_array: () => put(gl.createVertexArray(), "vao"),
         gl_bind_texture: (target, tex) => gl.bindTexture(target, objs[tex]),
         gl_tex_storage_2d: (target, levels, format, w, h) => gl.texStorage2D(target, levels, format, w, h),
         gl_tex_parameter_i: (target, pname, param) => gl.texParameteri(target, pname, param),
@@ -166,6 +167,18 @@ export async function loadGraphics(wasm, gl) {
         place(px, py, pz) {
             x.gfx_place(h, px, py, pz);
             return [placed[0], placed[1]];
+        },
+        dispose() {
+            for (let i = 1; i < objs.length; i++) {
+                const o = objs[i], k = kinds[i];
+                if (!o || !k) continue;
+                if (k === "program") gl.deleteProgram?.(o);
+                else if (k === "texture") gl.deleteTexture?.(o);
+                else if (k === "framebuffer") gl.deleteFramebuffer?.(o);
+                else if (k === "buffer") gl.deleteBuffer?.(o);
+                else if (k === "vao") gl.deleteVertexArray?.(o);
+                objs[i] = null;
+            }
         },
         memory: size,
     };
