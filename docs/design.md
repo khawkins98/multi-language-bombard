@@ -190,7 +190,7 @@ wrapper, the shaders and the page can move to C++.
 | --- | --- | --- | --- |
 | Rules | Blood | Levels, shots, cracking, scoring, unlocks | Draw anything |
 | Drawing | Blood | Camera, shaders, what to draw each frame | Change the game |
-| Physics | C, a thin layer over Box3D | Make bodies and joints, step, report hits and overloaded joints | Decide any game rule |
+| Physics | C, a thin layer over Box3D | Make bodies and joints, step, report hits, and check every joint for overload, because Box3D misses some | Decide any game rule |
 | Page | JavaScript | Touches, keys, WebGL calls, sound output, saving, the clock, buttons | Know any game rule |
 
 The rules can then run without a screen, which is what the level check uses.

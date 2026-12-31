@@ -61,6 +61,11 @@ until they are hit.
 | Stone tower, 10 m, solid blocks | 320 | Three 1.3-tonne balls at the base move 1% of the blocks |
 | The same tower, with blocks that crack | 320 | Three of the same balls bring it from 9.7 m down to 2.3 m |
 
+> **Note, 31 December 2026:** Box3D does not report an overloaded joint when one part holds
+> many others, so some joints in these tests may have been impossible to break. The language
+> comparison checks every joint itself, in `languages/box3d/physics.c`. The timber figures above,
+> and the phone test's below, have not been run again with that fix.
+
 What this means for the game:
 
 - **Timber breaks at its joints.** Box3D reports a joint when its load passes a set

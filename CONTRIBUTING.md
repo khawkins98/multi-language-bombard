@@ -33,6 +33,8 @@ one home; link to it instead of repeating it.
 | Instructions for coding agents | [AGENTS.md](AGENTS.md) |
 | How the game plays, how it is built and the order of work | [docs/design.md](docs/design.md) |
 | Dated engine research and measurements | [docs/research.md](docs/research.md) |
+| Running and changing the Blood, C++ and Rust versions, and how they compare | [languages/README.md](languages/README.md) |
+| What every version must do | [languages/CONTRACT.md](languages/CONTRACT.md) |
 
 Describe how things work now, and replace stale guidance instead of adding history
 to it. Dated records are the exception: keep their original claims and conditions,
