@@ -3,7 +3,8 @@
 import { readFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { Worker, isMainThread, parentPort } from "node:worker_threads";
-import { LEVELS, NAMES, PARTS, PHASE, SHOTS, loadGame, loadPhysics } from "../web/load.js";
+import { createGraphics } from "../web/graphics.js";
+import { LEVELS, NAMES, PARTS, PHASE, SHOTS, loadGame, loadGraphics, loadPhysics } from "../web/load.js";
 import { PLAYS } from "../web/plays.js";
 
 const MAX_SLOTS = 12000;
@@ -22,9 +23,64 @@ function recorder() {
         for (let i = 0; i < words.length; i++) add(words[i]);
         for (const v of a) if (!Number.isFinite(v)) throw new Error("drew a number that is not finite");
     };
+    const str = (s) => { add(s.length); for (let i = 0; i < s.length; i++) add(s.charCodeAt(i)); };
     const graphics = { frame: (things, _count, eye, direction) => [things, eye, direction].forEach(floats) };
     const play = (sound, ...numbers) => (add(sound), floats(Float32Array.from(numbers)));
-    return { graphics, play, value: () => hash };
+    return { graphics, play, add, floats, str, value: () => hash };
+}
+
+function fakeGl(onCall = () => {}, onFloat = () => {}, onStr = () => {}) {
+    let next = 0;
+    const tag = (op, ...args) => { onCall(op); for (const a of args) onCall(a); };
+    const id = (o) => (o ? o.id : 0);
+    return {
+        VERTEX_SHADER: 0x8B31, FRAGMENT_SHADER: 0x8B30, LINK_STATUS: 0x8B82,
+        createShader: (type) => ({ type }),
+        shaderSource: (s, src) => { s.src = src; onStr(src); },
+        compileShader: (s) => tag(1, s.type),
+        createProgram: () => ({ id: ++next }),
+        attachShader: (p, s) => tag(2, p.id, s.type),
+        linkProgram: (p) => tag(3, p.id),
+        getProgramParameter: () => true,
+        getProgramInfoLog: () => "",
+        getUniformLocation: (p, name) => (onStr(name), { id: ++next, prog: p.id, name }),
+        createTexture: () => { const o = { id: ++next }; tag(4, o.id); return o; },
+        createFramebuffer: () => { const o = { id: ++next }; tag(5, o.id); return o; },
+        createBuffer: () => { const o = { id: ++next }; tag(6, o.id); return o; },
+        createVertexArray: () => { const o = { id: ++next }; tag(7, o.id); return o; },
+        bindTexture: (t, tex) => tag(8, t, id(tex)),
+        texStorage2D: (t, l, f, w, h) => tag(9, t, l, f, w, h),
+        texParameteri: (t, p, v) => tag(10, t, p, v),
+        bindFramebuffer: (t, fb) => tag(11, t, id(fb)),
+        framebufferTexture2D: (t, a, tt, tex, l) => tag(12, t, a, tt, id(tex), l),
+        bindVertexArray: (vao) => tag(13, id(vao)),
+        bindBuffer: (t, b) => tag(14, t, id(b)),
+        bufferData: (t, data, u) => {
+            if (typeof data === "number") tag(15, t, data, u);
+            else { tag(16, t, data.length, u); onFloat(data); }
+        },
+        bufferSubData: (t, off, data, srcOff = 0, len = data.length - srcOff) => {
+            tag(17, t, off, len);
+            onFloat(data.subarray(srcOff, srcOff + len));
+        },
+        enableVertexAttribArray: (i) => tag(18, i),
+        vertexAttribPointer: (i, s, t, n, st, off) => tag(19, i, s, t, n ? 1 : 0, st, off),
+        vertexAttribDivisor: (i, d) => tag(20, i, d),
+        activeTexture: (t) => tag(21, t),
+        viewport: (x, y, w, h) => tag(22, x, y, w, h),
+        enable: (c) => tag(23, c),
+        disable: (c) => tag(24, c),
+        polygonOffset: (f, u) => { tag(25); onFloat(Float32Array.of(f, u)); },
+        clearColor: (r, g, b, a) => { tag(26); onFloat(Float32Array.of(r, g, b, a)); },
+        clear: (m) => tag(27, m),
+        useProgram: (p) => tag(28, id(p)),
+        uniform1i: (loc, v) => tag(29, id(loc), v),
+        uniform3f: (loc, x, y, z) => { tag(30, id(loc)); onFloat(Float32Array.of(x, y, z)); },
+        uniformMatrix4fv: (loc, tr, m) => { tag(31, id(loc), tr ? 1 : 0); onFloat(m instanceof Float32Array ? m : Float32Array.from(m)); },
+        blendFunc: (s, d) => tag(32, s, d),
+        depthMask: (f) => tag(33, f ? 1 : 0),
+        drawArraysInstanced: (m, first, count, n) => tag(34, m, first, count, n),
+    };
 }
 
 const step = (game, times = 1) => { for (let i = 0; i < times; i++) { game.step(); game.rules(); } };
@@ -36,15 +92,24 @@ function shoot(game, shot, target) {
 }
 
 // Plays one scripted game and keeps the hash after every step.
-async function trace({ game: language, physics, play: index }) {
+async function trace({ game: language, physics, graphics, play: index }) {
     const play = PLAYS[index], record = recorder();
-    const game = await newGame(language, physics, record.graphics, record.play);
+    let screen = record.graphics;
+    if (graphics) {
+        const gl = fakeGl(record.add, record.floats, record.str);
+        screen = await loadGraphics(await wasm(`graphics-${graphics}`), gl);
+    }
+    const game = await newGame(language, physics, screen, record.play);
     game.start(play.level);
     const hashes = [];
     for (let i = 0; i < play.steps; i++) {
         for (const [at, shot, target] of play.shots) if (at === i && !shoot(game, shot, target)) throw new Error(`could not fire at step ${i}`);
         step(game);
-        game.draw({ stress: i % 2 === 1 });
+        game.draw({ width: i % 2 ? 1280 : 390, height: i % 2 ? 720 : 844, stress: i % 2 === 1, sky: [0.63, 0.75, 0.88], paint: [0.06, 0.28, 0.58] });
+        if (graphics) {
+            record.floats(Float32Array.from(screen.place(0, 1, 0)));
+            record.floats(Float32Array.from(screen.place(game.read("ringX"), game.read("ringY"), game.read("ringZ"))));
+        }
         hashes.push(record.value());
     }
     return { hashes, end: game.state() };
@@ -200,7 +265,47 @@ async function world({ physics: choice }) {
     return results;
 }
 
-const CHECKS = { trace, rules, room, stands, rests, world };
+/** What a graphics module must do: order passes, keep shadows behind the camera, sort panes back to front, and project points. */
+async function drawing({ graphics: choice }) {
+    const results = [], check = (ok, text) => results.push([ok, text]);
+    const draws = [];
+    let uploaded = new Float32Array(0), prog = null;
+    const programs = new Map();
+    const gl = fakeGl();
+    gl.createProgram = () => { const p = { id: programs.size + 1 }; programs.set(p.id, p); return p; };
+    gl.useProgram = (p) => { prog = p?.id ?? null; };
+    gl.bufferSubData = (_t, _off, data, srcOff = 0, len = data.length - srcOff) => { uploaded = Float32Array.from(data.subarray(srcOff, srcOff + len)); };
+    gl.drawArraysInstanced = (_m, first, _count, n) => draws.push({ prog, first, n });
+    const g = choice === "js" ? createGraphics(gl) : await loadGraphics(await wasm(`graphics-${choice}`), gl);
+
+    // Clear with 0 things does not draw anything and keeps mesh static upload.
+    g.frame(new Float32Array(0), 0, Float32Array.of(0, 3, 14), Float32Array.of(0, 0, -1), { width: 800, height: 600, sky: [0.5, 0.6, 0.7], paint: [0.1, 0.2, 0.3] });
+    check(draws.length === 0, "an empty scene issues no draws");
+
+    // 0: box in view, 1: box behind camera, 2: near glass (z=6), 3: far glass (z=0), 4: shot (paint), 5: glass behind camera, 6: stressed box
+    const put = (arr, idx, x, y, z, shade, shape, look, stress) => arr.set([x, y, z, 0, 0, 0, 1, 0.5, 0.5, 0.5, shade, shape, look, stress], idx * 14);
+    const things = new Float32Array(7 * 14);
+    put(things, 0, 0, 1, 0, 1, 0, 1, -1);
+    put(things, 1, 0, 1, 25, 1, 0, 1, -1);
+    put(things, 2, 0, 1, 6, 1, 0, 4, -1);
+    put(things, 3, 0, 1, 0, 1, 0, 4, -1);
+    put(things, 4, 1, 1, 0, 1, 1, 7, -1);
+    put(things, 5, 0, 1, 25, 1, 0, 4, -1);
+    put(things, 6, -1, 1, 0, 1, 0, 1, 1);
+
+    draws.length = 0;
+    g.frame(things, 7, Float32Array.of(0, 3, 14), Float32Array.of(0, 0, -1), { width: 800, height: 600, sky: [0.5, 0.6, 0.7], paint: [0.6, 0.06, 0.1] });
+    // Expect 2 shadow draws (3 boxes: visible+hidden, 1 ball), 2 solid draws (2 boxes, 1 ball), 1 glass draw (2 panes, hidden omitted).
+    check(draws.length === 5 && draws[0].n === 3 && draws[1].n === 1 && draws[2].n === 2 && draws[3].n === 1 && draws[4].n === 2, "culls view, keeps offscreen shadows, and skips offscreen glass");
+    // Ordered: 0=hidden box (z=25), 1=box (0), 2=stressed box (-1,1,0), 3=ball (1,1,0), 4=far glass (0,1,0), 5=near glass (0,1,6).
+    check(Math.abs(uploaded[0 * 14 + 2] - 25) < 1e-4 && Math.abs(uploaded[4 * 14 + 2] - 0) < 1e-4 && Math.abs(uploaded[5 * 14 + 2] - 6) < 1e-4, "draws far glass before near glass");
+    check(Math.abs(uploaded[2 * 14 + 10] - 0.78) < 1e-3 && Math.abs(uploaded[3 * 14 + 10] - (0.15 + 0.6 * 0.85)) < 1e-3 && Math.abs(uploaded[4 * 14 + 13] - 0.38) < 1e-3, "applies stress heat, shot paint and glass alpha");
+    const [cx, cy] = g.place(0, 3, 4);
+    check(Math.abs(cx - 0.5) < 1e-4 && Math.abs(cy - 0.5) < 1e-4, "projects the point ahead to the centre of the screen");
+    return results;
+}
+
+const CHECKS = { trace, rules, room, stands, rests, world, drawing };
 
 if (!isMainThread) {
     parentPort.on("message", async (job) => {
@@ -211,8 +316,9 @@ if (!isMainThread) {
         }
     });
 } else {
-    // Games play on Box3D and on one of ours. Our physics engines are compared by playing the C++ game on each.
+    // Games play on Box3D and on one of ours. Our physics and graphics are compared by playing the C++ game on each.
     const ours = PARTS.physics.filter((p) => p !== "box3d");
+    const ourGraphics = PARTS.graphics.filter((g) => g !== "js");
     const jobs = [], groups = [];
     const compare = (title, choices) => PLAYS.forEach((play, index) => {
         const group = { title: `${title}: ${play.name}`, play, runs: choices.map((c) => ({ check: "trace", play: index, ...c })) };
@@ -221,9 +327,11 @@ if (!isMainThread) {
     });
     for (const physics of ["box3d", ...ours.slice(0, 1)]) compare(`Games on ${NAMES[physics]}${physics === "box3d" ? "" : " physics"}`, PARTS.game.map((game) => ({ name: NAMES[game], game, physics })));
     if (ours.length > 1) compare("Our physics", ours.map((physics) => ({ name: NAMES[physics], game: "cpp", physics })));
+    if (ourGraphics.length > 1) compare("Our graphics", ourGraphics.map((graphics) => ({ name: NAMES[graphics], game: "cpp", physics: "box3d", graphics })));
     const single = (title, list) => list.length && (groups.push({ title, runs: list }), jobs.push(...list));
     for (const game of PARTS.game) single(`${NAMES[game]} game`, [{ check: "rules", game }, { check: "room", game }]);
     for (const physics of ["box3d", ...ours.slice(0, 1)]) single(`${NAMES[physics]} physics`, [{ check: "world", physics }, ...LEVELS.map((_, level) => ({ check: "stands", physics, level })), ...[0, 1, 2].map((level) => ({ check: "rests", physics, level, shots: [0, 1, 3, 4] })), ...[3, 4].flatMap((level) => [0, 1, 3, 4].map((shot) => ({ check: "rests", physics, level, shots: [shot] })))]);
+    for (const graphics of PARTS.graphics) single(`${NAMES[graphics]} graphics`, [{ check: "drawing", graphics }]);
 
     // Longest first, so that no core is left with a long job at the end.
     const waiting = [...new Set(jobs)].sort((a, b) => (b.level ?? PLAYS[b.play]?.level ?? 0) - (a.level ?? PLAYS[a.play]?.level ?? 0));

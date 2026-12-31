@@ -1,7 +1,7 @@
 // The page: input, timing, and swapping the parts of the game.
 import { MEASURES, compare } from "./bench.js";
 import { createGraphics, openWebGl } from "./graphics.js";
-import { LEVELS, NAMES, PARTS, PHASE, SHOTS, loadGame, loadPhysics } from "./load.js";
+import { LEVELS, NAMES, PARTS, PHASE, SHOTS, loadGame, loadGraphics, loadPhysics } from "./load.js";
 import { createSpeaker, prepare } from "./sound.js";
 
 const $ = (id) => document.getElementById(id);
@@ -78,7 +78,11 @@ async function zippedSize(bytes) {
 
 let drawing = 0; // Time spent in the graphics module during the last frame.
 async function graphicsFor(choice) {
-    const g = (graphics[choice] ??= createGraphics(webgl));
+    let g = graphics[choice];
+    if (!g) {
+        g = choice === "js" ? createGraphics(webgl) : await loadGraphics((await fetchPart("graphics", choice)).module, webgl);
+        graphics[choice] = g;
+    }
     return {
         frame(...args) {
             const from = performance.now();

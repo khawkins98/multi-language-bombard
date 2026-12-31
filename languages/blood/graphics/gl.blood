@@ -1,0 +1,73 @@
+namespace bombard
+
+// Safe WebGL 2 and host bindings for the graphics module.
+
+pub const TEXTURE_2D: i32 = 0x0DE1
+pub const DEPTH_COMPONENT24: i32 = 0x81A6
+pub const TEXTURE_MIN_FILTER: i32 = 0x2801
+pub const TEXTURE_MAG_FILTER: i32 = 0x2800
+pub const TEXTURE_WRAP_S: i32 = 0x2802
+pub const TEXTURE_WRAP_T: i32 = 0x2803
+pub const LINEAR: i32 = 0x2601
+pub const CLAMP_TO_EDGE: i32 = 0x812F
+pub const TEXTURE_COMPARE_MODE: i32 = 0x884C
+pub const TEXTURE_COMPARE_FUNC: i32 = 0x884D
+pub const COMPARE_REF_TO_TEXTURE: i32 = 0x884E
+pub const LEQUAL: i32 = 0x0203
+pub const FRAMEBUFFER: i32 = 0x8D40
+pub const DEPTH_ATTACHMENT: i32 = 0x8D00
+pub const ARRAY_BUFFER: i32 = 0x8892
+pub const STATIC_DRAW: i32 = 0x88E4
+pub const DYNAMIC_DRAW: i32 = 0x88E8
+pub const FLOAT: i32 = 0x1406
+pub const TRIANGLES: i32 = 0x0004
+pub const TEXTURE0: i32 = 0x84C0
+pub const DEPTH_TEST: i32 = 0x0B71
+pub const CULL_FACE: i32 = 0x0B44
+pub const POLYGON_OFFSET_FILL: i32 = 0x8037
+pub const DEPTH_BUFFER_BIT: i32 = 0x0100
+pub const COLOR_BUFFER_BIT: i32 = 0x4000
+pub const BLEND: i32 = 0x0BE2
+pub const SRC_ALPHA: i32 = 0x0302
+pub const ONE_MINUS_SRC_ALPHA: i32 = 0x0303
+
+pub extern service GfxIo {
+    fn read_in(mut data: [f32]) = "gfx_in"
+    fn write_out(data: [f32]) = "gfx_out"
+}
+
+pub extern service Gl {
+    fn program(vs: i32, fs: i32) -> i32 = "gl_program"
+    fn uniform(prog: i32, name: [u8]) -> i32 = "gl_uniform"
+    fn create_texture() -> i32 = "gl_create_texture"
+    fn create_framebuffer() -> i32 = "gl_create_framebuffer"
+    fn create_buffer() -> i32 = "gl_create_buffer"
+    fn create_vertex_array() -> i32 = "gl_create_vertex_array"
+    fn bind_texture(target: i32, tex: i32) = "gl_bind_texture"
+    fn tex_storage_2d(target: i32, levels: i32, format: i32, width: i32, height: i32) = "gl_tex_storage_2d"
+    fn tex_parameter_i(target: i32, pname: i32, param: i32) = "gl_tex_parameter_i"
+    fn bind_framebuffer(target: i32, fb: i32) = "gl_bind_framebuffer"
+    fn framebuffer_texture_2d(target: i32, attachment: i32, textarget: i32, tex: i32, level: i32) = "gl_framebuffer_texture_2d"
+    fn bind_vertex_array(vao: i32) = "gl_bind_vertex_array"
+    fn bind_buffer(target: i32, buf: i32) = "gl_bind_buffer"
+    fn buffer_alloc(target: i32, size: i32, usage: i32) = "gl_buffer_alloc"
+    fn buffer_data(target: i32, data: [f32], usage: i32) = "gl_buffer_data"
+    fn buffer_sub_data(target: i32, offset: i32, data: [f32]) = "gl_buffer_sub_data"
+    fn enable_vertex_attrib_array(index: i32) = "gl_enable_vertex_attrib_array"
+    fn vertex_attrib_pointer(index: i32, size: i32, kind: i32, normalized: i32, stride: i32, offset: i32) = "gl_vertex_attrib_pointer"
+    fn vertex_attrib_divisor(index: i32, divisor: i32) = "gl_vertex_attrib_divisor"
+    fn active_texture(texture: i32) = "gl_active_texture"
+    fn viewport(x: i32, y: i32, width: i32, height: i32) = "gl_viewport"
+    fn enable(cap: i32) = "gl_enable"
+    fn disable(cap: i32) = "gl_disable"
+    fn polygon_offset(factor: f32, units: f32) = "gl_polygon_offset"
+    fn clear_color(r: f32, g: f32, b: f32, a: f32) = "gl_clear_color"
+    fn clear(mask: i32) = "gl_clear"
+    fn use_program(prog: i32) = "gl_use_program"
+    fn uniform_1i(loc: i32, value: i32) = "gl_uniform_1i"
+    fn uniform_3f(loc: i32, x: f32, y: f32, z: f32) = "gl_uniform_3f"
+    fn uniform_matrix_4fv(loc: i32, transpose: i32, data: [f32]) = "gl_uniform_matrix_4fv"
+    fn blend_func(sfactor: i32, dfactor: i32) = "gl_blend_func"
+    fn depth_mask(flag: i32) = "gl_depth_mask"
+    fn draw_arrays_instanced(mode: i32, first: i32, count: i32, instance_count: i32) = "gl_draw_arrays_instanced"
+}

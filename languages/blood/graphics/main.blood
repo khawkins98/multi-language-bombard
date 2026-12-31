@@ -1,0 +1,384 @@
+namespace bombard
+
+// The graphics module written in Blood. The contract is in ../../CONTRACT.md.
+priv const SHADOW_SIZE: i32 = 2048
+priv const THING: u64 = 14
+priv const CUBE_CORNERS: i32 = 36
+priv const RINGS: i32 = 12
+priv const SIDES: i32 = 18
+priv const LOOK_GLASS: i32 = 4
+priv const LOOK_SHOT: i32 = 7
+priv const GLASS_ALPHA: f32 = 0.38
+
+priv const TINTS: [[f32; 3]; 9] = [
+    [1.0, 1.0, 1.0],
+    [1.12, 0.92, 0.68],
+    [1.15, 0.62, 0.5],
+    [1.0, 0.99, 0.95],
+    [0.75, 1.0, 1.05],
+    [1.0, 1.0, 1.05],
+    [1.25, 1.0, 0.35],
+    [1.0, 1.0, 1.0],
+    [0.8, 0.9, 1.1],
+]
+
+priv const HEAT: [[f32; 3]; 5] = [
+    [0.16, 0.28, 0.62],
+    [0.45, 0.68, 0.82],
+    [0.98, 0.9, 0.6],
+    [0.96, 0.55, 0.25],
+    [0.78, 0.1, 0.12],
+]
+
+priv fn least(a: f32, b: f32) -> f32 { if a < b { a } else { b } }
+priv fn most(a: f32, b: f32) -> f32 { if a > b { a } else { b } }
+
+@derive(Copy)
+priv struct Mat4 { m: [f32; 16] = [0.0; 16] }
+
+priv fn Mat4.times(a: Mat4, b: Mat4) -> Mat4 {
+    let m: [f32; 16] = [0.0; 16]
+    for c in 0u64..4 {
+        for r in 0u64..4 {
+            for k in 0u64..4 {
+                m[c * 4 + r] += a.m[k * 4 + r] * b.m[c * 4 + k]
+            }
+        }
+    }
+    Mat4 { m }
+}
+
+priv fn look(eye: Vec3, dir: Vec3) -> Mat4 {
+    let s = dir.cross(v3(0.0, 1.0, 0.0)).unit()
+    let u = s.cross(dir)
+    Mat4 { m: [s.x, u.x, -dir.x, 0.0, s.y, u.y, -dir.y, 0.0, s.z, u.z, -dir.z, 0.0, -s.dot(eye), -u.dot(eye), dir.dot(eye), 1.0] }
+}
+
+priv fn perspective(half_tan: f32, aspect: f32, near: f32, far: f32) -> Mat4 {
+    let f = 1.0 / half_tan
+    Mat4 { m: [f / aspect, 0.0, 0.0, 0.0, 0.0, f, 0.0, 0.0, 0.0, 0.0, (far + near) / (near - far), -1.0, 0.0, 0.0, (2.0 * far * near) / (near - far), 0.0] }
+}
+
+priv fn ortho(half: f32, near: f32, far: f32) -> Mat4 {
+    Mat4 { m: [1.0 / half, 0.0, 0.0, 0.0, 0.0, 1.0 / half, 0.0, 0.0, 0.0, 0.0, 2.0 / (near - far), 0.0, 0.0, 0.0, (far + near) / (near - far), 1.0] }
+}
+
+@derive(Copy)
+priv struct Plane { a: f32 = 0.0, b: f32 = 0.0, c: f32 = 0.0, d: f32 = 0.0, len: f32 = 0.0 }
+
+priv fn view_sides(m: Mat4) -> [Plane; 4] {
+    let spec: [(f32, u64); 4] = [(1.0, 0), (-1.0, 0), (1.0, 1), (-1.0, 1)]
+    let out: [Plane; 4] = [Plane {}; 4]
+    for i in 0u64..4 {
+        let (sign, row) = spec[i]
+        let a = m.m[3] + sign * m.m[row]
+        let b = m.m[7] + sign * m.m[4 + row]
+        let c = m.m[11] + sign * m.m[8 + row]
+        let d = m.m[15] + sign * m.m[12 + row]
+        out[i] = Plane { a, b, c, d, len: ((a * a + b * b) + c * c).sqrt() }
+    }
+    out
+}
+
+priv fn build_mesh() -> Vec<f32> {
+    let m: Vec<f32> = []
+    let quad: [[i32; 2]; 6] = [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]
+    let signs: [f32; 2] = [-1.0, 1.0]
+    for axis in 0u64..3 {
+        for si in 0u64..2 {
+            let s = signs[si]
+            for qi in 0u64..6 {
+                let p: [f32; 3] = [0.0; 3]
+                let n: [f32; 3] = [0.0; 3]
+                p[axis] = s
+                n[axis] = s
+                p[(axis + 1) % 3] = quad[qi][0].to_f32() * s
+                p[(axis + 2) % 3] = quad[qi][1].to_f32()
+                for c in 0u64..3 { m.push(p[c]) }
+                for c in 0u64..3 { m.push(n[c]) }
+            }
+        }
+    }
+    let tri: [[i32; 2]; 6] = [[0, 0], [0, 1], [1, 1], [0, 0], [1, 1], [1, 0]]
+    for i in 0..RINGS {
+        for j in 0..SIDES {
+            for ti in 0u64..6 {
+                let a = (std.f32.PI * (i + tri[ti][0]).to_f32()) / RINGS.to_f32()
+                let b = (2.0 * std.f32.PI * (j + tri[ti][1]).to_f32()) / SIDES.to_f32()
+                let sa = sin(a)
+                let p: [f32; 3] = [sa * cos(b), cos(a), sa * sin(b)]
+                for c in 0u64..3 { m.push(p[c]) }
+                for c in 0u64..3 { m.push(p[c]) }
+            }
+        }
+    }
+    m
+}
+
+@derive(Copy)
+priv struct MainProgram {
+    id: i32 = 0
+    u_view: i32 = 0
+    u_light: i32 = 0
+    u_shadow: i32 = 0
+    u_sun: i32 = 0
+    u_eye: i32 = 0
+    u_sky: i32 = 0
+}
+
+@derive(Copy)
+priv struct Glass { idx: u64 = 0, dist: f32 = 0.0 }
+
+priv struct Graphics {
+    sun: Vec3 = Vec3 {}
+    light: Mat4 = Mat4 {}
+    main: MainProgram = MainProgram {}
+    depth: i32 = 0
+    depth_view: i32 = 0
+    shadow: i32 = 0
+    target: i32 = 0
+    instances: i32 = 0
+    vao: i32 = 0
+    sphere_corners: i32 = 0
+    room: i32 = 0
+    view: Mat4 = Mat4 {}
+    input: Vec<f32> = []
+    list: Vec<f32> = []
+    g0: Vec<u64> = []
+    g1: Vec<u64> = []
+    g2: Vec<u64> = []
+    g3: Vec<u64> = []
+    glass: Vec<Glass> = []
+}
+
+priv fn Graphics.init(mut g: Graphics) needs { Gl } {
+    let sun = v3(0.45, 0.75, 0.5).unit()
+    g.sun = sun
+    g.light = ortho(34.0, 1.0, 140.0).times(look(v3(-2.0 + sun.x * 70.0, 2.0 + sun.y * 70.0, 4.0 + sun.z * 70.0), v3(-sun.x, -sun.y, -sun.z)))
+
+    let main_id = Gl.program(0, 1)
+    g.main = MainProgram {
+        id: main_id,
+        u_view: Gl.uniform(main_id, "uView"),
+        u_light: Gl.uniform(main_id, "uLight"),
+        u_shadow: Gl.uniform(main_id, "uShadow"),
+        u_sun: Gl.uniform(main_id, "uSun"),
+        u_eye: Gl.uniform(main_id, "uEye"),
+        u_sky: Gl.uniform(main_id, "uSky"),
+    }
+    g.depth = Gl.program(0, 2)
+    g.depth_view = Gl.uniform(g.depth, "uView")
+
+    g.shadow = Gl.create_texture()
+    Gl.bind_texture(TEXTURE_2D, g.shadow)
+    Gl.tex_storage_2d(TEXTURE_2D, 1, DEPTH_COMPONENT24, SHADOW_SIZE, SHADOW_SIZE)
+    Gl.tex_parameter_i(TEXTURE_2D, TEXTURE_MIN_FILTER, LINEAR)
+    Gl.tex_parameter_i(TEXTURE_2D, TEXTURE_MAG_FILTER, LINEAR)
+    Gl.tex_parameter_i(TEXTURE_2D, TEXTURE_WRAP_S, CLAMP_TO_EDGE)
+    Gl.tex_parameter_i(TEXTURE_2D, TEXTURE_WRAP_T, CLAMP_TO_EDGE)
+    Gl.tex_parameter_i(TEXTURE_2D, TEXTURE_COMPARE_MODE, COMPARE_REF_TO_TEXTURE)
+    Gl.tex_parameter_i(TEXTURE_2D, TEXTURE_COMPARE_FUNC, LEQUAL)
+
+    g.target = Gl.create_framebuffer()
+    Gl.bind_framebuffer(FRAMEBUFFER, g.target)
+    Gl.framebuffer_texture_2d(FRAMEBUFFER, DEPTH_ATTACHMENT, TEXTURE_2D, g.shadow, 0)
+
+    let corners = Gl.create_buffer()
+    g.instances = Gl.create_buffer()
+    g.vao = Gl.create_vertex_array()
+    let shape = build_mesh()
+    g.sphere_corners = (shape.len() / 6).to_i32() - CUBE_CORNERS
+
+    Gl.bind_vertex_array(g.vao)
+    Gl.bind_buffer(ARRAY_BUFFER, corners)
+    Gl.buffer_data(ARRAY_BUFFER, shape, STATIC_DRAW)
+    Gl.enable_vertex_attrib_array(0)
+    Gl.vertex_attrib_pointer(0, 3, FLOAT, 0, 24, 0)
+    Gl.enable_vertex_attrib_array(1)
+    Gl.vertex_attrib_pointer(1, 3, FLOAT, 0, 24, 12)
+    for slot in 2i32..6 {
+        Gl.enable_vertex_attrib_array(slot)
+        Gl.vertex_attrib_divisor(slot, 1)
+    }
+}
+
+priv fn draw_batch(first: i32, count: i32, from: i32, n: i32) needs { Gl } {
+    if n == 0 { return }
+    let stride = THING.to_i32() * 4
+    let start = from * stride
+    Gl.vertex_attrib_pointer(2, 3, FLOAT, 0, stride, start)
+    Gl.vertex_attrib_pointer(3, 4, FLOAT, 0, stride, start + 12)
+    Gl.vertex_attrib_pointer(4, 3, FLOAT, 0, stride, start + 28)
+    Gl.vertex_attrib_pointer(5, 4, FLOAT, 0, stride, start + 40)
+    Gl.draw_arrays_instanced(TRIANGLES, first, count, n)
+}
+
+priv fn Graphics.put(mut g: Graphics, to: u64, from: u64, paint: [f32; 3]) {
+    for i in 0u64..10 { g.list[to + i] = g.input[from + i] }
+    let shade = g.input[from + 10]
+    let kind = g.input[from + 12].to_i32()
+    let stress = g.input[from + 13]
+    if stress >= 0.0 {
+        let t = least(stress, 1.0).sqrt() * 4.0
+        let k = if t >= 3.0 { 3u64 } else { t.to_u64() }
+        let f = t - k.to_f32()
+        for c in 0u64..3 { g.list[to + 10 + c] = HEAT[k][c] + (HEAT[k + 1][c] - HEAT[k][c]) * f }
+    } else if kind == LOOK_SHOT {
+        for c in 0u64..3 { g.list[to + 10 + c] = shade * 0.15 + paint[c] * 0.85 }
+    } else {
+        let ti = if kind >= 0 && kind < 9 { kind.to_u64() } else { 0u64 }
+        for c in 0u64..3 { g.list[to + 10 + c] = TINTS[ti][c] * shade }
+    }
+    g.list[to + 13] = if kind == LOOK_GLASS { GLASS_ALPHA } else { 1.0 }
+}
+
+priv fn Graphics.frame(mut g: Graphics, count: i32, width: i32, height: i32) needs { GfxIo, Gl } {
+    let n = if count > 0 { count.to_u64() } else { 0u64 }
+    let need_in = 12 + n * THING
+    while g.input.len() < need_in { g.input.push(0.0) }
+    GfxIo.read_in(mut g.input[0..need_in])
+
+    let eye = v3(g.input[0], g.input[1], g.input[2])
+    let dir = v3(g.input[3], g.input[4], g.input[5])
+    let sky: [f32; 3] = [g.input[6], g.input[7], g.input[8]]
+    let paint: [f32; 3] = [g.input[9], g.input[10], g.input[11]]
+
+    let aspect = width.to_f32() / height.to_f32()
+    let half_tan = least(most(0.62 / aspect, 0.42), 0.85)
+    g.view = perspective(half_tan, aspect, 0.1, 400.0).times(look(eye, dir))
+    let edges = view_sides(g.view)
+
+    g.g0.clear()
+    g.g1.clear()
+    g.g2.clear()
+    g.g3.clear()
+    g.glass.clear()
+
+    for i in 0u64..n {
+        let k = 12 + i * THING
+        let x = g.input[k]
+        let y = g.input[k + 1]
+        let z = g.input[k + 2]
+        let hx = g.input[k + 7]
+        let hy = g.input[k + 8]
+        let hz = g.input[k + 9]
+        let reach = ((hx * hx + hy * hy) + hz * hz).sqrt()
+        let seen = true
+        for pi in 0u64..4 {
+            let p = edges[pi]
+            if ((p.a * x + p.b * y) + p.c * z) + p.d < -reach * p.len {
+                seen = false
+                break
+            }
+        }
+        let kind = g.input[k + 12].to_i32()
+        if kind == LOOK_GLASS {
+            if !seen { continue }
+            let dx = x - eye.x
+            let dy = y - eye.y
+            let dz = z - eye.z
+            g.glass.push(Glass { idx: i, dist: (dx * dx + dy * dy) + dz * dz })
+        } else if g.input[k + 11] != 0.0 {
+            if seen { g.g3.push(i) } else { g.g2.push(i) }
+        } else {
+            if seen { g.g1.push(i) } else { g.g0.push(i) }
+        }
+    }
+
+    g.glass.sort_by { (a: Glass, b: Glass) -> std.Ordering =>
+        if a.dist > b.dist { .Less }
+        else if a.dist < b.dist { .Greater }
+        else if a.idx < b.idx { .Less }
+        else if a.idx > b.idx { .Greater }
+        else { .Equal }
+    }
+
+    let total = g.g0.len() + g.g1.len() + g.g2.len() + g.g3.len() + g.glass.len()
+    while g.list.len() < total * THING { g.list.push(0.0) }
+    let to: u64 = 0
+    for j in 0u64..g.g0.len() { g.put(to * THING, 12 + g.g0[j] * THING, paint); to += 1 }
+    for j in 0u64..g.g1.len() { g.put(to * THING, 12 + g.g1[j] * THING, paint); to += 1 }
+    for j in 0u64..g.g2.len() { g.put(to * THING, 12 + g.g2[j] * THING, paint); to += 1 }
+    for j in 0u64..g.g3.len() { g.put(to * THING, 12 + g.g3[j] * THING, paint); to += 1 }
+    for j in 0u64..g.glass.len() { g.put(to * THING, 12 + g.glass[j].idx * THING, paint); to += 1 }
+
+    let hidden_boxes = g.g0.len().to_i32()
+    let boxes = g.g1.len().to_i32()
+    let hidden_balls = g.g2.len().to_i32()
+    let balls = g.g3.len().to_i32()
+    let glass_count = g.glass.len().to_i32()
+    let first_ball = hidden_boxes + boxes
+    let first_glass = first_ball + hidden_balls + balls
+
+    Gl.bind_vertex_array(g.vao)
+    Gl.bind_buffer(ARRAY_BUFFER, g.instances)
+    let need = (total * THING * 4).to_i32()
+    if need > g.room { g.room = need }
+    Gl.buffer_alloc(ARRAY_BUFFER, g.room, DYNAMIC_DRAW)
+    if total > 0 { Gl.buffer_sub_data(ARRAY_BUFFER, 0, g.list[0..total * THING]) }
+
+    Gl.active_texture(TEXTURE0)
+    Gl.bind_texture(TEXTURE_2D, 0)
+    Gl.bind_framebuffer(FRAMEBUFFER, g.target)
+    Gl.viewport(0, 0, SHADOW_SIZE, SHADOW_SIZE)
+    Gl.enable(DEPTH_TEST)
+    Gl.enable(CULL_FACE)
+    Gl.enable(POLYGON_OFFSET_FILL)
+    Gl.polygon_offset(2.0, 4.0)
+    Gl.clear(DEPTH_BUFFER_BIT)
+    Gl.use_program(g.depth)
+    Gl.uniform_matrix_4fv(g.depth_view, 0, g.light.m)
+    draw_batch(0, CUBE_CORNERS, 0, first_ball)
+    draw_batch(CUBE_CORNERS, g.sphere_corners, first_ball, hidden_balls + balls)
+
+    Gl.bind_framebuffer(FRAMEBUFFER, 0)
+    Gl.viewport(0, 0, width, height)
+    Gl.disable(POLYGON_OFFSET_FILL)
+    Gl.clear_color(sky[0], sky[1], sky[2], 1.0)
+    Gl.clear(COLOR_BUFFER_BIT | DEPTH_BUFFER_BIT)
+    Gl.use_program(g.main.id)
+    Gl.bind_texture(TEXTURE_2D, g.shadow)
+    Gl.uniform_1i(g.main.u_shadow, 0)
+    Gl.uniform_matrix_4fv(g.main.u_view, 0, g.view.m)
+    Gl.uniform_matrix_4fv(g.main.u_light, 0, g.light.m)
+    Gl.uniform_3f(g.main.u_eye, eye.x, eye.y, eye.z)
+    Gl.uniform_3f(g.main.u_sun, g.sun.x, g.sun.y, g.sun.z)
+    Gl.uniform_3f(g.main.u_sky, sky[0], sky[1], sky[2])
+    draw_batch(0, CUBE_CORNERS, hidden_boxes, boxes)
+    draw_batch(CUBE_CORNERS, g.sphere_corners, first_ball + hidden_balls, balls)
+
+    Gl.enable(BLEND)
+    Gl.blend_func(SRC_ALPHA, ONE_MINUS_SRC_ALPHA)
+    Gl.depth_mask(0)
+    draw_batch(0, CUBE_CORNERS, first_glass, glass_count)
+    Gl.depth_mask(1)
+    Gl.disable(BLEND)
+}
+
+priv fn Graphics.place(g: Graphics, x: f32, y: f32, z: f32) needs { GfxIo } {
+    let m = g.view.m
+    let r0 = ((m[0] * x + m[4] * y) + m[8] * z) + m[12]
+    let r1 = ((m[1] * x + m[5] * y) + m[9] * z) + m[13]
+    let w = ((m[3] * x + m[7] * y) + m[11] * z) + m[15]
+    let out: [f32; 2] = [(r0 / w) * 0.5 + 0.5, 0.5 - (r1 / w) * 0.5]
+    GfxIo.write_out(out)
+}
+
+@export("gfx_new")
+pub fn gfx_new() -> u64 needs { Gl } {
+    let h = std.hot.box_new(Graphics {})
+    std.hot.with_box_mut<Graphics, ()>(h) { mut g => g.init() }
+    h
+}
+
+@export("gfx_frame")
+pub fn gfx_frame(h: u64, count: i32, width: i32, height: i32) needs { GfxIo, Gl } {
+    std.hot.with_box_mut<Graphics, ()>(h) { mut g => g.frame(count, width, height) }
+}
+
+@export("gfx_place")
+pub fn gfx_place(h: u64, x: f32, y: f32, z: f32) needs { GfxIo } {
+    std.hot.with_box<Graphics, ()>(h) { g => g.place(x, y, z) }
+}
+
+pub fn main() {}

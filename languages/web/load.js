@@ -3,9 +3,11 @@
 // Each part is a WebAssembly file with memory of its own, so records that pass between them are copied here. Every
 // mix of languages pays for the same copies.
 
+import { SHADERS } from "./shaders.js";
+
 export const NAMES = { blood: "Blood", cpp: "C++", rust: "Rust", box3d: "Box3D", js: "JavaScript" };
 /** What each part can be. All but the JavaScript graphics are files called <part>-<choice>.wasm. */
-export const PARTS = { game: ["blood", "cpp", "rust"], physics: ["box3d", "cpp", "rust", "blood"], graphics: ["js"] };
+export const PARTS = { game: ["blood", "cpp", "rust"], physics: ["box3d", "cpp", "rust", "blood"], graphics: ["js", "cpp", "rust", "blood"] };
 export const LEVELS = ["Cottage", "Footbridge", "Watchtower", "Siege", "Small manor", "Manor", "Great manor"];
 export const SHOTS = ["Iron ball", "Boulder", "Bomb", "Bouncy ball", "Grapeshot"];
 export const SOUNDS = ["fire", "timber", "stone", "ground", "bounce", "snap", "crack", "blast", "glass"];
@@ -84,6 +86,87 @@ export async function loadGame(wasm, physics, graphics, play = () => {}) {
         fire: () => x.game_fire(h) !== 0,
         read: (name) => read(READ.indexOf(name)),
         state: () => Object.fromEntries(READ.map((name, i) => [name, read(i)])),
+        memory: size,
+    };
+}
+
+const utf8 = new TextDecoder();
+
+/** A graphics module driving a WebGL 2 context (or anything offering the same methods). */
+export async function loadGraphics(wasm, gl) {
+    let current = null;
+    const placed = new Float32Array(2);
+    const objs = [null], put = (obj) => objs.push(obj) - 1;
+    const { x, size } = await open(wasm, ({ floats, bytes }) => ({
+        gfx_in: (ptr, len) => {
+            const dst = floats(ptr, len);
+            dst.set(current.eye, 0);
+            dst.set(current.dir, 3);
+            dst.set(current.options.sky, 6);
+            dst.set(current.options.paint, 9);
+            dst.set(current.things, 12);
+        },
+        gfx_out: (ptr, len) => placed.set(floats(ptr, Math.min(len, placed.length))),
+        gl_program: (vs, fs) => {
+            const compile = (type, source) => {
+                const s = gl.createShader(type);
+                gl.shaderSource(s, source);
+                gl.compileShader(s);
+                return s;
+            };
+            const p = gl.createProgram();
+            gl.attachShader(p, compile(gl.VERTEX_SHADER, SHADERS[vs]));
+            gl.attachShader(p, compile(gl.FRAGMENT_SHADER, SHADERS[fs]));
+            gl.linkProgram(p);
+            if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(`The shaders do not link. ${gl.getProgramInfoLog(p)}`);
+            return put(p);
+        },
+        gl_uniform: (prog, ptr, len) => {
+            const loc = gl.getUniformLocation(objs[prog], utf8.decode(bytes(ptr, len)));
+            return loc ? put(loc) : -1;
+        },
+        gl_create_texture: () => put(gl.createTexture()),
+        gl_create_framebuffer: () => put(gl.createFramebuffer()),
+        gl_create_buffer: () => put(gl.createBuffer()),
+        gl_create_vertex_array: () => put(gl.createVertexArray()),
+        gl_bind_texture: (target, tex) => gl.bindTexture(target, objs[tex]),
+        gl_tex_storage_2d: (target, levels, format, w, h) => gl.texStorage2D(target, levels, format, w, h),
+        gl_tex_parameter_i: (target, pname, param) => gl.texParameteri(target, pname, param),
+        gl_bind_framebuffer: (target, fb) => gl.bindFramebuffer(target, objs[fb]),
+        gl_framebuffer_texture_2d: (target, att, tt, tex, level) => gl.framebufferTexture2D(target, att, tt, objs[tex], level),
+        gl_bind_vertex_array: (vao) => gl.bindVertexArray(objs[vao]),
+        gl_bind_buffer: (target, buf) => gl.bindBuffer(target, objs[buf]),
+        gl_buffer_alloc: (target, len, usage) => gl.bufferData(target, len >>> 0, usage),
+        gl_buffer_data: (target, ptr, len, usage) => gl.bufferData(target, floats(ptr, len), usage),
+        gl_buffer_sub_data: (target, offset, ptr, len) => gl.bufferSubData(target, offset >>> 0, floats(ptr, len)),
+        gl_enable_vertex_attrib_array: (i) => gl.enableVertexAttribArray(i),
+        gl_vertex_attrib_pointer: (i, count, type, norm, stride, off) => gl.vertexAttribPointer(i, count, type, norm !== 0, stride, off),
+        gl_vertex_attrib_divisor: (i, divisor) => gl.vertexAttribDivisor(i, divisor),
+        gl_active_texture: (tex) => gl.activeTexture(tex),
+        gl_viewport: (vx, vy, w, h) => gl.viewport(vx, vy, w, h),
+        gl_enable: (cap) => gl.enable(cap),
+        gl_disable: (cap) => gl.disable(cap),
+        gl_polygon_offset: (factor, units) => gl.polygonOffset(factor, units),
+        gl_clear_color: (r, g, b, a) => gl.clearColor(r, g, b, a),
+        gl_clear: (mask) => gl.clear(mask),
+        gl_use_program: (p) => gl.useProgram(objs[p]),
+        gl_uniform_1i: (loc, v) => gl.uniform1i(objs[loc], v),
+        gl_uniform_3f: (loc, vx, vy, vz) => gl.uniform3f(objs[loc], vx, vy, vz),
+        gl_uniform_matrix_4fv: (loc, transpose, ptr, len) => gl.uniformMatrix4fv(objs[loc], transpose !== 0, floats(ptr, len)),
+        gl_blend_func: (s, d) => gl.blendFunc(s, d),
+        gl_depth_mask: (flag) => gl.depthMask(flag !== 0),
+        gl_draw_arrays_instanced: (mode, first, count, n) => gl.drawArraysInstanced(mode, first, count, n),
+    }));
+    const h = x.gfx_new();
+    return {
+        frame(things, count, eye, direction, options) {
+            current = { things, eye, dir: direction, options };
+            x.gfx_frame(h, count, options.width, options.height);
+        },
+        place(px, py, pz) {
+            x.gfx_place(h, px, py, pz);
+            return [placed[0], placed[1]];
+        },
         memory: size,
     };
 }

@@ -7,8 +7,8 @@ the specification. `tools/conformance.mjs` checks it.
 | Part | Must agree to the last bit | Goes its own way |
 | --- | --- | --- |
 | Game | Blood, C++ and Rust | |
-| Physics | | Box3D |
-| Graphics | | JavaScript |
+| Physics | Blood, C++ and Rust | Box3D |
+| Graphics | Blood, C++ and Rust | JavaScript |
 
 Every module has its own memory. `web/load.js` joins them and copies the records that pass
 between them, so every mix pays the same toll. All numbers are 32-bit floats or integers;
@@ -153,17 +153,20 @@ Rules that hold for every engine:
 
 ## Graphics
 
+In the page, every graphics module offers `frame(things, count, eye, direction, { width, height, sky, paint })` and `place(x, y, z) -> [across, down]`. The WebAssembly graphics modules offer:
+
 | Function | Job |
 | --- | --- |
-| `frame(things, count, eye, direction, { width, height, sky, paint })` | Draws one frame |
-| `place(x, y, z) -> [across, down]` | Where a point was on screen in that frame, from 0 to 1 |
+| `gfx_new() -> h` | Sets up shaders, shadow map and mesh on the graphics card |
+| `gfx_frame(h, count, width, height)` | Reads `12 + count * 14` floats via `gfx_in(ptr, floats)` (`eye`, `direction`, `sky`, `paint`, then `things`), culls, sorts and draws one frame |
+| `gfx_place(h, x, y, z)` | Reports `[across, down]` via `gfx_out(ptr, floats)` |
 
-- **Order.** A shadow pass from the sun with everything but glass, then the solid things in
-  view, then the panes in view, farthest first.
-- **Colour.** A tint for each look, times the thing's shade. A shot takes the paint colour.
-  A thing with a stress of 0 or more takes a colour from blue to red by the square root of it.
-- **View.** Half the height is 0.62 over the aspect ratio, kept between 0.42 and 0.85, as a
-  tangent.
+And import WebGL 2 calls from `env` (`gl_program(vs, fs)`, `gl_uniform(prog, ptr, len)`, `gl_create_texture`, `gl_create_framebuffer`, `gl_create_buffer`, `gl_create_vertex_array`, `gl_bind_texture`, `gl_tex_storage_2d`, `gl_tex_parameter_i`, `gl_bind_framebuffer`, `gl_framebuffer_texture_2d`, `gl_bind_vertex_array`, `gl_bind_buffer`, `gl_buffer_alloc`, `gl_buffer_data`, `gl_buffer_sub_data`, `gl_enable_vertex_attrib_array`, `gl_vertex_attrib_pointer`, `gl_vertex_attrib_divisor`, `gl_active_texture`, `gl_viewport`, `gl_enable`, `gl_disable`, `gl_polygon_offset`, `gl_clear_color`, `gl_clear`, `gl_use_program`, `gl_uniform_1i`, `gl_uniform_3f`, `gl_uniform_matrix_4fv`, `gl_blend_func`, `gl_depth_mask`, `gl_draw_arrays_instanced`).
+
+- **Order.** A shadow pass from the sun (`SUN = unit(0.45, 0.75, 0.5)`, ortho 34, near 1, far 140, 2048×2048) with everything but glass (hidden boxes, boxes, hidden balls, balls), then the solid things in view, then the panes in view, farthest first (breaking ties by lower index).
+- **Colour.** A tint for each look, times the thing's shade. A shot takes `shade * 0.15 + paint * 0.85`. A thing with a stress of 0 or more takes a colour from blue to red by the square root of it.
+- **View.** Half the height is 0.62 over the aspect ratio, kept between 0.42 and 0.85, as a tangent.
+- **Mesh.** Static unit cube (36 vertices) then unit sphere (12 rings × 18 sides = 1,296 vertices) built with the sine and cosine below, interleaved `(px, py, pz, nx, ny, nz)`.
 
 The programs that run on the graphics card are in `web/shaders.js`. GLSL is a language of its
 own, so all graphics modules share them.
