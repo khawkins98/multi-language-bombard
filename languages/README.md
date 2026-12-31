@@ -1,9 +1,12 @@
 # One game in Blood, C++ and Rust
 
 A small cannon game, written three times to see how the languages compare on code size,
-upkeep and speed. Its parts can be swapped while you play: choose the language that runs the
-game, and what runs the physics and the graphics. Given the same shots on the same physics,
-all three languages produce the same numbers to the last bit.
+upkeep and speed. Switch between full-stack presets or open the custom matrix to swap the
+game, physics and graphics independently while you play, or open 2-to-4-way split screen to
+run stacks side by side from the same controls (drag or arrows to aim, WASD to move,
+right-click or Space to fire, scroll wheel to change shot, and a local 6-face stress view).
+Given the same shots and movement on the same physics, all three languages produce the same
+numbers to the last bit.
 
 ## Run it
 
@@ -48,28 +51,29 @@ the C++ version take three times the memory.
 
 ### Speed
 
-**Speed is not a reason to choose between them here.** Physics takes nearly all the time.
-C++ and Rust are level at it. Blood is slower on every building, by little on the small ones
-and by about 40% on the great manor.
+**Speed is not a reason to choose between C++ and Rust here.** Physics takes nearly all the
+time, driven by the stiffer 6-substep solver and 6-face interface stress calculation. C++
+and Rust are level at it. Blood is slower on every building, by about 20% on the small manor
+and about 35% on the great manor.
 
 | Milliseconds, lower is better | Blood | C++ | Rust | For comparison |
 | --- | ---: | ---: | ---: | ---: |
-| Physics, small manor coming down | 1.6 | 1.5 | 1.4 | |
-| Physics, its rubble | 2.5 | 2.2 | 2.1 | |
-| Physics, manor coming down | 7.5 | 7.1 | 7.1 | |
-| Physics, great manor coming down | 12 | 8.7 | 8.3 | |
-| Game, listing what to draw | 0.008 | 0.011 | 0.009 | |
-| Graphics, one frame | 0.039 | 0.021 | 0.016 | JavaScript 0.062 |
-| All three, small manor coming down | 1.7 | 1.4 | 1.4 | |
-| Memory for all three, small manor | 7.3 MB | 8.3 MB | 7.4 MB | |
-| Download for all three, compressed | 83 KB | 57 KB | 65 KB | |
+| Physics, small manor coming down | 5.0 | 4.1 | 4.0 | |
+| Physics, its rubble | 7.3 | 6.2 | 6.2 | |
+| Physics, manor coming down | 13.4 | 10.6 | 10.4 | |
+| Physics, great manor coming down | 18.8 | 13.8 | 13.9 | |
+| Game, listing what to draw | 0.023 | 0.032 | 0.024 | |
+| Graphics, one frame | 0.099 | 0.053 | 0.044 | JavaScript 0.147 |
+| All three, small manor coming down | 5.6 | 4.2 | 4.1 | |
+| Memory for all three, small manor | 8.0 MB | 8.4 MB | 8.0 MB | |
+| Download for all three, compressed | 87 KB | 58 KB | 68 KB | |
 
-At 60 frames a second, a frame has 16.7 ms. The great manor uses half of that or more on a
-fast laptop, so on a slower device it plays in slow motion.
+At 60 frames a second, a frame has 16.7 ms. The great manor uses most of a frame in C++ and
+Rust (and runs past it in Blood) on a fast laptop, so on a slower device it plays in slow
+motion.
 
-The times are from `bench.mjs` in Node 24 on an Apple M5, the fastest of 5 to 20 rounds while
-the computer was also doing other work. Repeats mostly agree within 20%, so ignore smaller
-gaps in the physics. The graphics repeat within 1%.
+The times are from `bench.mjs` in Node 24 on an Apple M5 over 4 rounds. Repeats agreed
+within 4% on physics and 6% on graphics.
 
 ### Code
 
@@ -79,11 +83,11 @@ strings, so they do not depend on line breaks.
 | Part | Blood | C++ | Rust |
 | --- | ---: | ---: | ---: |
 | Shared maths | 38 / 343 | 40 / 338 | 95 / 390 |
-| Game | 743 / 4,925 | 761 / 4,744 | 910 / 4,661 |
-| Physics | 1,445 / 8,457 | 1,030 / 7,153 | 1,575 / 7,983 |
-| Graphics | 411 / 2,455 | 373 / 2,179 | 451 / 2,197 |
-| Code to reach the other parts | 322 / 1,855 | 243 / 1,586 | 529 / 2,252 |
-| **All** | **2,959 / 18,035** | **2,447 / 16,000** | **3,560 / 17,483** |
+| Game | 808 / 5,273 | 817 / 5,096 | 991 / 4,987 |
+| Physics | 1,522 / 8,976 | 1,087 / 7,624 | 1,657 / 8,454 |
+| Graphics | 402 / 2,420 | 364 / 2,133 | 448 / 2,164 |
+| Code to reach the other parts | 353 / 1,963 | 268 / 1,684 | 562 / 2,343 |
+| **All** | **3,123 / 18,975** | **2,576 / 16,875** | **3,753 / 18,338** |
 
 Blood has no operators for its own types, so `a + b * c` on vectors becomes
 `a.plus(b.times(c))`. The physics is full of such sums.
