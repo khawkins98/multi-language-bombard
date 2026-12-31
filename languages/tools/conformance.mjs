@@ -115,6 +115,7 @@ if (!isMainThread) {
         const reference = results[0].traces[p];
         const e = reference.end;
         console.log(`\n${play.name}: score ${e.score.toFixed(3)}, ${e.parts} parts, ${e.broken} joints broken, ${e.cracked} blocks cracked`);
+        report(e.score < 0.99, "rubble still counts for something");
         for (let i = 1; i < languages.length; i++) {
             const other = results[i].traces[p];
             const at = reference.hashes.findIndex((v, k) => v !== other.hashes[k]);

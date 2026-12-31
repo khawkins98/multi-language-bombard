@@ -313,9 +313,10 @@ impl Game {
     // ------------------------------------------------------------ scoring and turns
 
     /// Mass times height, summed over everything except the shots.
+    /// A part knocked off the edge of the ground falls for ever, so nothing counts below zero.
     fn standing(&self) -> f32 {
         let live = self.parts.iter().zip(&self.poses).filter(|(part, _)| part.live);
-        live.fold(0.0, |sum, (part, pose)| sum + part.mass * pose.at.y)
+        live.fold(0.0, |sum, (part, pose)| sum + part.mass * pose.at.y.max(0.0))
     }
 
     pub fn stars(&self) -> u32 {

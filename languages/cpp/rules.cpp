@@ -200,10 +200,11 @@ void Game::burn_fuses() {
 // ---------------------------------------------------------------- scoring and turns
 
 // Mass times height, summed over everything except the shots.
+// A part knocked off the edge of the ground falls for ever, so nothing counts below zero.
 float Game::standing() const {
     float total = 0;
     for (std::size_t i = 0; i < parts_.size(); i++)
-        if (parts_[i].live) total += parts_[i].mass * poses_[i].at.y;
+        if (parts_[i].live) total += parts_[i].mass * std::max(poses_[i].at.y, 0.0f);
     return total;
 }
 

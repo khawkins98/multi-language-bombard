@@ -59,6 +59,7 @@ Pointers are into WebAssembly memory. `len` counts floats.
 - **Bomb.** Its first touch lights a 90-step fuse. It then cracks stone and pushes
   everything within 4 m.
 - **Score.** 1 minus the mass times height still standing, compared with the start.
+  A part below the ground counts as zero.
   One star at 0.5, two at 0.7, three at 0.85.
 - **Order of one tick.** Read poses, take hits, burn fuses, read poses, recoil, reload,
   score, phase, landing ring. The order of floating-point sums matters too.
