@@ -1,0 +1,60 @@
+namespace bombard
+
+@derive(Copy)
+pub struct Vec3 { x: f32, y: f32, z: f32 }
+
+pub fn v3(x: f32, y: f32, z: f32) -> Vec3 { Vec3 { x: x, y: y, z: z } }
+pub fn Vec3.plus(a: Vec3, b: Vec3) -> Vec3 { v3(a.x + b.x, a.y + b.y, a.z + b.z) }
+pub fn Vec3.minus(a: Vec3, b: Vec3) -> Vec3 { v3(a.x - b.x, a.y - b.y, a.z - b.z) }
+pub fn Vec3.times(a: Vec3, k: f32) -> Vec3 { v3(a.x * k, a.y * k, a.z * k) }
+pub fn Vec3.dot(a: Vec3, b: Vec3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+pub fn Vec3.cross(a: Vec3, b: Vec3) -> Vec3 { v3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x) }
+pub fn Vec3.unit(a: Vec3) -> Vec3 { a.times(1.0 / a.dot(a).sqrt()) }
+
+@derive(Copy)
+pub struct Quat { x: f32, y: f32, z: f32, w: f32 }
+
+pub const NO_TURN: Quat = Quat { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }
+
+/// Column-major, as WebGL expects.
+pub fn mat_mul(a: [f32; 16], b: [f32; 16]) -> [f32; 16] {
+    let m: [f32; 16] = [0.0; 16]
+    for c in 0..4 {
+        for r in 0..4 {
+            let sum: f32 = 0.0
+            for k in 0..4 { sum += a[k * 4 + r] * b[c * 4 + k] }
+            m[c * 4 + r] = sum
+        }
+    }
+    m
+}
+
+pub fn mat_look(eye: Vec3, dir: Vec3) -> [f32; 16] {
+    let s = dir.cross(v3(0.0, 1.0, 0.0)).unit()
+    let u = s.cross(dir)
+    [
+        s.x, u.x, -dir.x, 0.0,
+        s.y, u.y, -dir.y, 0.0,
+        s.z, u.z, -dir.z, 0.0,
+        -s.dot(eye), -u.dot(eye), dir.dot(eye), 1.0,
+    ]
+}
+
+pub fn mat_perspective(half_tan: f32, aspect: f32, near: f32, far: f32) -> [f32; 16] {
+    let f: f32 = 1.0 / half_tan
+    [
+        f / aspect, 0.0, 0.0, 0.0,
+        0.0, f, 0.0, 0.0,
+        0.0, 0.0, (far + near) / (near - far), -1.0,
+        0.0, 0.0, 2.0 * far * near / (near - far), 0.0,
+    ]
+}
+
+pub fn mat_ortho(half: f32, near: f32, far: f32) -> [f32; 16] {
+    [
+        1.0 / half, 0.0, 0.0, 0.0,
+        0.0, 1.0 / half, 0.0, 0.0,
+        0.0, 0.0, 2.0 / (near - far), 0.0,
+        0.0, 0.0, (far + near) / (near - far), 1.0,
+    ]
+}

@@ -1,0 +1,162 @@
+namespace bombard
+
+/// Turns the game into draw calls. Nothing in this file changes the game.
+pub extern service Gl {
+    fn mesh(data: [f32]) = "gl_mesh"
+    fn instances(data: [f32]) = "gl_instances"
+    fn begin_shadow(light: [f32]) = "gl_begin_shadow"
+    fn begin_main(view: [f32], light: [f32], eye_and_sun: [f32]) = "gl_begin_main"
+    fn draw(first: i32, count: i32, from_instance: i32, instances: i32) = "gl_draw"
+}
+
+pub struct Renderer {
+    boxes: Vec<f32>
+    balls: Vec<f32>
+    sphere_verts: i32
+    ring_x: f32
+    ring_y: f32
+}
+
+const CUBE_VERTS: i32 = 36
+const RINGS: u64 = 12
+const SIDES: u64 = 18
+const STRIDE: u64 = 11
+/// The camera looks at where a shot is after this much flat distance.
+const LOOK_RANGE: f32 = 23.5
+
+// ---------------------------------------------------------------- mesh: a unit cube, then a unit sphere
+
+fn cube_vertex(mut m: Vec<f32>, axis: u64, sign: f32, u: f32, v: f32) {
+    let p: [f32; 3] = [0.0; 3]
+    p[axis] = sign
+    p[(axis + 1) % 3] = u * sign
+    p[(axis + 2) % 3] = v
+    for i in 0..3 { m.push(p[i]) }
+    for i in 0..3 { m.push(if i == axis { sign } else { 0.0 }) }
+}
+
+fn sphere_vertex(mut m: Vec<f32>, i: u64, j: u64) needs { Phys } {
+    let a: f32 = std.f32.PI * i.to_f32() / RINGS.to_f32()
+    let b: f32 = std.f32.TAU * j.to_f32() / SIDES.to_f32()
+    let p = v3(Phys.sin(a) * Phys.cos(b), Phys.cos(a), Phys.sin(a) * Phys.sin(b))
+    for _ in 0..2 {
+        m.push(p.x)
+        m.push(p.y)
+        m.push(p.z)
+    }
+}
+
+pub fn Renderer.new() -> Renderer needs { Phys, Gl } {
+    let m: Vec<f32> = []
+    for axis in 0..3 {
+        for s in [-1.0f32, 1.0f32] {
+            cube_vertex(mut m, axis, s, -1.0, -1.0)
+            cube_vertex(mut m, axis, s, 1.0, -1.0)
+            cube_vertex(mut m, axis, s, 1.0, 1.0)
+            cube_vertex(mut m, axis, s, -1.0, -1.0)
+            cube_vertex(mut m, axis, s, 1.0, 1.0)
+            cube_vertex(mut m, axis, s, -1.0, 1.0)
+        }
+    }
+    for i in 0..RINGS {
+        for j in 0..SIDES {
+            sphere_vertex(mut m, i, j)
+            sphere_vertex(mut m, i, j + 1)
+            sphere_vertex(mut m, i + 1, j + 1)
+            sphere_vertex(mut m, i, j)
+            sphere_vertex(mut m, i + 1, j + 1)
+            sphere_vertex(mut m, i + 1, j)
+        }
+    }
+    Gl.mesh(m)
+    Renderer { boxes: [], balls: [], sphere_verts: (m.len() / 6).to_i32() - CUBE_VERTS, ring_x: 0.0, ring_y: 0.0 }
+}
+
+// ---------------------------------------------------------------- instances
+
+fn put(mut out: Vec<f32>, at: Vec3, q: Quat, half: Vec3, shade: f32) {
+    out.push(at.x)
+    out.push(at.y)
+    out.push(at.z)
+    out.push(q.x)
+    out.push(q.y)
+    out.push(q.z)
+    out.push(q.w)
+    out.push(half.x)
+    out.push(half.y)
+    out.push(half.z)
+    out.push(shade)
+}
+
+/// Two boxes make an eight-sided barrel, with a breech and two wheels.
+fn Game.put_cannon(mut g: Game) needs { Phys } {
+    let d = g.aim_dir()
+    let base = g.barrel_base().minus(d.times(g.kick * 0.5))
+    let cy = Phys.cos(-g.yaw * 0.5)
+    let sy = Phys.sin(-g.yaw * 0.5)
+    let cp = Phys.cos(g.pitch * 0.5)
+    let sp = Phys.sin(g.pitch * 0.5)
+    let q = Quat { x: cy * sp, y: sy * cp, z: -sy * sp, w: cy * cp }
+    // The same turn, then 45 degrees about the barrel's own length.
+    let s: f32 = 0.3826834
+    let c: f32 = 0.9238795
+    let q45 = Quat { x: q.x * c + q.y * s, y: q.y * c - q.x * s, z: q.w * s + q.z * c, w: q.w * c - q.z * s }
+    let mid = base.plus(d.times(0.8))
+    let barrel = v3(0.17, 0.17, 1.1)
+    put(mut g.view.boxes, mid, q, barrel, 0.24)
+    put(mut g.view.boxes, mid, q45, barrel, 0.22)
+    put(mut g.view.balls, base.plus(d.times(-0.3)), q, v3(0.24, 0.24, 0.24), 0.2)
+    let side = v3(Phys.cos(g.yaw), 0.0, Phys.sin(g.yaw)).times(0.45)
+    let axle = v3(base.x + d.x * 0.5, 0.6, base.z + d.z * 0.5)
+    let upright = Quat { x: 0.0, y: sy, z: 0.0, w: cy }
+    let wheel = v3(0.08, 0.6, 0.6)
+    put(mut g.view.balls, axle.plus(side), upright, wheel, 0.4)
+    put(mut g.view.balls, axle.minus(side), upright, wheel, 0.4)
+}
+
+fn Game.put_parts(mut g: Game) {
+    for i in 0..g.parts.len() {
+        let part = g.parts[i]
+        if !part.live { continue }
+        let o = i * POSE
+        let q = Quat { x: g.poses[o + 3], y: g.poses[o + 4], z: g.poses[o + 5], w: g.poses[o + 6] }
+        let at = v3(g.poses[o], g.poses[o + 1], g.poses[o + 2])
+        if part.material is .Shot(_) {
+            put(mut g.view.balls, at, q, part.half, part.shade)
+        } else {
+            put(mut g.view.boxes, at, q, part.half, part.shade)
+        }
+    }
+}
+
+pub fn Game.draw(mut g: Game, aspect: f32) needs { Phys, Gl } {
+    g.view.boxes.clear()
+    g.view.balls.clear()
+    put(mut g.view.boxes, v3(0.0, -1.0, 0.0), NO_TURN, v3(150.0, 1.0, 150.0), 0.66)
+    g.put_cannon()
+    g.put_parts()
+    let boxes = (g.view.boxes.len() / STRIDE).to_i32()
+    let balls = (g.view.balls.len() / STRIDE).to_i32()
+    for x in g.view.balls { g.view.boxes.push(x) }
+    Gl.instances(g.view.boxes)
+
+    let sun = v3(0.45, 0.75, 0.5).unit()
+    let light = mat_mul(mat_ortho(34.0, 1.0, 140.0), mat_look(v3(-2.0, 2.0, 4.0).plus(sun.times(70.0)), sun.times(-1.0)))
+    Gl.begin_shadow(light)
+    Gl.draw(0, CUBE_VERTS, 0, boxes)
+    Gl.draw(CUBE_VERTS, g.view.sphere_verts, boxes, balls)
+
+    // Keep about the same width in view on a tall phone as on a wide screen, within reason.
+    let half_tan = std.f32.clamp(0.62 / aspect, 0.42, 0.85)
+    let eye = v3(EYE.x, EYE.y + g.kick * 0.04, EYE.z + g.kick * 0.12)
+    let target = g.flight(LOOK_RANGE / (g.picked.spec().speed * Phys.cos(g.pitch)))
+    let view = mat_mul(mat_perspective(half_tan, aspect, 0.1, 400.0), mat_look(eye, target.minus(eye).unit()))
+    Gl.begin_main(view, light, [eye.x, eye.y, eye.z, sun.x, sun.y, sun.z])
+    Gl.draw(0, CUBE_VERTS, 0, boxes)
+    Gl.draw(CUBE_VERTS, g.view.sphere_verts, boxes, balls)
+
+    let r = g.ring
+    let w = view[3] * r.x + view[7] * r.y + view[11] * r.z + view[15]
+    g.view.ring_x = (view[0] * r.x + view[4] * r.y + view[8] * r.z + view[12]) / w * 0.5 + 0.5
+    g.view.ring_y = 0.5 - (view[1] * r.x + view[5] * r.y + view[9] * r.z + view[13]) / w * 0.5
+}

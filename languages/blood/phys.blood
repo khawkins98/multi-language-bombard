@@ -1,0 +1,21 @@
+namespace bombard
+
+/// The shared physics layer; see physics/phys.h.
+pub extern service Phys {
+    fn reset() = "phys_reset"
+    fn block(x: f32, y: f32, z: f32, hx: f32, hy: f32, hz: f32, tilt: f32, density: f32, friction: f32) -> i32 = "phys_box"
+    fn chunk(from: i32, ox: f32, oy: f32, half: f32, density: f32) -> i32 = "phys_chunk"
+    fn ball(x: f32, y: f32, z: f32, vx: f32, vy: f32, vz: f32, radius: f32, density: f32, bounce: f32) -> i32 = "phys_ball"
+    fn remove(slot: i32) = "phys_remove"
+    fn weld(a: i32, b: i32, x: f32, y: f32, z: f32, force: f32, torque: f32) = "phys_weld"
+    fn blast(x: f32, y: f32, z: f32, radius: f32, impulse: f32) = "phys_blast"
+    fn step() = "phys_step"
+    fn hits(mut out: [f32]) -> i32 = "phys_hits"
+    fn poses(mut out: [f32]) = "phys_poses"
+    fn ray(ax: f32, ay: f32, az: f32, bx: f32, by: f32, bz: f32, mut out: [f32]) -> i32 = "phys_ray"
+    fn awake() -> i32 = "phys_awake"
+    fn broken() -> i32 = "phys_broken"
+    fn sin(radians: f32) -> f32 = "phys_sin"
+    fn cos(radians: f32) -> f32 = "phys_cos"
+    fn atan2(y: f32, x: f32) -> f32 = "phys_atan2"
+}

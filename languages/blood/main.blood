@@ -1,0 +1,74 @@
+/// The functions the page calls. The contract is in ../CONTRACT.md.
+namespace bombard
+
+@export("game_new")
+pub fn game_new() -> u64 needs { Phys, Gl } { std.hot.box_new(Game.new(Renderer.new())) }
+
+@export("game_start")
+pub fn game_start(h: u64, level: i32, free_play: i32) needs { Phys } {
+    std.hot.with_box_mut<Game, ()>(h) { mut g => g.start(Level.from_index(level), free_play != 0) }
+}
+
+@export("game_physics")
+pub fn game_physics(_h: u64) needs { Phys } { Phys.step() }
+
+@export("game_rules")
+pub fn game_rules(h: u64) needs { Phys } {
+    std.hot.with_box_mut<Game, ()>(h) { mut g => g.tick() }
+}
+
+@export("game_draw")
+pub fn game_draw(h: u64, aspect: f32) needs { Phys, Gl } {
+    std.hot.with_box_mut<Game, ()>(h) { mut g => g.draw(aspect) }
+}
+
+@export("game_turn")
+pub fn game_turn(h: u64, dx: f32, dy: f32) needs { Phys } {
+    std.hot.with_box_mut<Game, ()>(h) { mut g => g.turn(dx, dy) }
+}
+
+@export("game_aim_at")
+pub fn game_aim_at(h: u64, x: f32, y: f32, z: f32) needs { Phys } {
+    std.hot.with_box_mut<Game, ()>(h) { mut g => g.aim_at(v3(x, y, z)) }
+}
+
+@export("game_pick")
+pub fn game_pick(h: u64, shot: i32) needs { Phys } {
+    std.hot.with_box_mut<Game, ()>(h) { mut g => g.pick(ShotKind.from_index(shot)) }
+}
+
+@export("game_fire")
+pub fn game_fire(h: u64) -> i32 needs { Phys } {
+    std.hot.with_box_mut<Game, i32>(h) { mut g => if g.fire() { 1 } else { 0 } }
+}
+
+@export("game_read")
+pub fn game_read(h: u64, what: i32) -> f32 needs { Phys } {
+    std.hot.with_box<Game, f32>(h) { g => g.read(what) }
+}
+
+fn Game.read(g: Game, what: i32) -> f32 needs { Phys } {
+    match what {
+        0 => match g.phase { .Settling(_) => 0.0, .Playing => 1.0, .Ending(_) => 2.0, .Finished => 3.0 }
+        1 => g.score
+        2 => g.stars().to_f32()
+        3 => g.shots_left.to_f32()
+        4 => g.bombs_left.to_f32()
+        5 => g.reload.to_f32()
+        6 => g.live_parts().to_f32()
+        7 => Phys.awake().to_f32()
+        8 => Phys.broken().to_f32()
+        9 => g.cracked.to_f32()
+        10 => g.view.ring_x
+        11 => g.view.ring_y
+        _ => 0.0
+    }
+}
+
+fn Game.live_parts(g: Game) -> u32 {
+    let n: u32 = 0
+    for p in g.parts { if p.live { n += 1 } }
+    n
+}
+
+pub fn main() {}
