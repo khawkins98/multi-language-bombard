@@ -36,10 +36,12 @@ fn make_row(along: Vec3, from_a: Vec3, from_b: Vec3, a: &Mass, b: &Mass, impulse
     Row { arm_a, arm_b, turn_a, turn_b, mass, impulse }
 }
 
+#[inline(always)]
 fn speed(r: &Row, along: Vec3, a: &Motion, b: &Motion) -> f32 {
     along.dot(b.v - a.v) + b.w.dot(r.arm_b) - a.w.dot(r.arm_a)
 }
 
+#[inline(always)]
 fn push(r: &Row, along: Vec3, impulse: f32, c: &ContactRow, a: &mut Motion, b: &mut Motion) {
     a.v = a.v - along * (impulse * c.per_a);
     a.w = a.w - r.turn_a * impulse;
@@ -47,17 +49,7 @@ fn push(r: &Row, along: Vec3, impulse: f32, c: &ContactRow, a: &mut Motion, b: &
     b.w = b.w + r.turn_b * impulse;
 }
 
-fn two_motions(motion: &mut [Motion], a: usize, b: usize) -> (&mut Motion, &mut Motion) {
-    assert!(a != b);
-    if a < b {
-        let (left, right) = motion.split_at_mut(b);
-        (&mut left[a], &mut right[0])
-    } else {
-        let (left, right) = motion.split_at_mut(a);
-        (&mut right[0], &mut left[b])
-    }
-}
-
+#[inline(always)]
 fn deposit_face_load(p: &mut Body, out_world: Vec3, lp: Vec3, force: f32) {
     let out = p.axes.to_local(out_world);
     if out.x < 0.0 {
@@ -88,6 +80,7 @@ fn deposit_face_load(p: &mut Body, out_world: Vec3, lp: Vec3, force: f32) {
     }
 }
 
+#[inline(always)]
 fn deposit_face_strain(p: &mut Body, at: Vec3, part: f32, dmg: f32) {
     let ux = (at.x / most(p.half.x, 1e-4)).clamp(-1.0, 1.0);
     let uy = (at.y / most(p.half.y, 1e-4)).clamp(-1.0, 1.0);
@@ -102,10 +95,15 @@ fn deposit_face_strain(p: &mut Body, at: Vec3, part: f32, dmg: f32) {
     p.joint_damage = most(p.joint_damage, dmg);
 }
 
+#[inline(always)]
 fn add_beam_load(b: &Body, bl: &mut BeamLoad, f_world: Vec3, tau_world: Vec3, at_local: Vec3) {
     if !is_beam(b) {
         return;
     }
+    add_beam_load_inner(b, bl, f_world, tau_world, at_local);
+}
+
+fn add_beam_load_inner(b: &Body, bl: &mut BeamLoad, f_world: Vec3, tau_world: Vec3, at_local: Vec3) {
     let fl = b.axes.to_local(f_world);
     let tl = b.axes.to_local(tau_world);
     let la = long_axis(b.half);
@@ -142,7 +140,8 @@ fn add_beam_load(b: &Body, bl: &mut BeamLoad, f_world: Vec3, tau_world: Vec3, at
 }
 
 impl World {
-    pub fn touch(&mut self, a: usize, b: usize, old: Option<&Touch>, m: &Manifold) {
+    pub fn touch(&mut self, a: usize, b: usize, old: Option<usize>, m: &Manifold) {
+        let old = old.map(|idx| &self.touches[idx]);
         let (p, q) = (&self.bodies[a], &self.bodies[b]);
         let (ma, mb) = (&self.mass[a], &self.mass[b]);
         let mut c = ContactRow {
@@ -296,34 +295,46 @@ impl World {
     }
 
     fn warm_start(&mut self) {
+        let (mass, motion, points) = (&self.mass[..], &mut self.motion[..], &self.points[..]);
         for r in &self.rows {
-            let (ma, mb) = (self.mass[r.a], self.mass[r.b]);
-            let (a, b) = two_motions(&mut self.motion, r.a, r.b);
+            debug_assert!(r.a != r.b);
+            let (ma, mb) = (mass[r.a], mass[r.b]);
+            let (mut a, mut b) = (motion[r.a], motion[r.b]);
             let twist = if r.limp { r.twist - r.axis * r.stop } else { r.twist };
             a.v = a.v - r.push * ma.per_mass;
             a.w = a.w - ma.per_inertia * (r.from_a.cross(r.push) + twist);
             b.v = b.v + r.push * mb.per_mass;
             b.w = b.w + mb.per_inertia * (r.from_b.cross(r.push) + twist);
+            motion[r.a] = a;
+            motion[r.b] = b;
         }
         for c in &self.contacts {
-            let (a, b) = two_motions(&mut self.motion, c.a, c.b);
-            for i in c.first..c.first + c.count {
-                push(&self.points[i].row, c.normal, self.points[i].row.impulse, c, a, b);
+            debug_assert!(c.a != c.b);
+            let (mut a, mut b) = (motion[c.a], motion[c.b]);
+            for p in &points[c.first..c.first + c.count] {
+                push(&p.row, c.normal, p.row.impulse, c, &mut a, &mut b);
             }
             for i in 0..2 {
-                push(&c.slide[i], c.side[i], c.slide[i].impulse, c, a, b);
+                push(&c.slide[i], c.side[i], c.slide[i].impulse, c, &mut a, &mut b);
             }
             a.w = a.w - c.twist_a * c.twist;
             b.w = b.w + c.twist_b * c.twist;
+            motion[c.a] = a;
+            motion[c.b] = b;
         }
     }
 
     fn solve_joints(&mut self, biased: bool) {
         let rigid = Softness::default();
+        let (mass, shift, motion) = (&self.mass[..], &self.shift[..], &mut self.motion[..]);
+        let n = motion.len();
+        assert!(mass.len() >= n && shift.len() >= n);
         for r in &mut self.rows {
-            let (ma, mb) = (self.mass[r.a], self.mass[r.b]);
-            let (sa, sb) = (self.shift[r.a], self.shift[r.b]);
-            let (a, b) = two_motions(&mut self.motion, r.a, r.b);
+            let (ra, rb) = (r.a, r.b);
+            debug_assert!(ra != rb);
+            let (mut a, mut b) = (motion[ra], motion[rb]);
+            let (ma, mb) = (mass[ra], mass[rb]);
+            let (sa, sb) = (shift[ra], shift[rb]);
             let turned_by = sb.turn - sa.turn;
             {
                 let s = if r.springy || biased { r.spring } else { rigid };
@@ -356,18 +367,22 @@ impl World {
             a.w = a.w - ma.per_inertia * r.from_a.cross(p);
             b.v = b.v + p * mb.per_mass;
             b.w = b.w + mb.per_inertia * r.from_b.cross(p);
+            motion[ra] = a;
+            motion[rb] = b;
         }
     }
 
     fn solve_contacts(&mut self, biased: bool) {
         let contact = softness(60.0, 5.0);
+        let (shift, motion, points) = (&self.shift[..], &mut self.motion[..], &mut self.points[..]);
         for c in &mut self.contacts {
-            let (sa, sb) = (self.shift[c.a], self.shift[c.b]);
-            let (a, b) = two_motions(&mut self.motion, c.a, c.b);
+            debug_assert!(c.a != c.b);
+            let (sa, sb) = (shift[c.a], shift[c.b]);
+            let (mut a, mut b) = (motion[c.a], motion[c.b]);
+            let ndmove = c.normal.dot(sb.r#move - sa.r#move);
             let mut pressed = 0.0;
-            for i in c.first..c.first + c.count {
-                let p = &mut self.points[i];
-                let gap = p.gap + c.normal.dot(sb.r#move - sa.r#move) + sb.turn.dot(p.row.arm_b) - sa.turn.dot(p.row.arm_a);
+            for p in &mut points[c.first..c.first + c.count] {
+                let gap = p.gap + ndmove + sb.turn.dot(p.row.arm_b) - sa.turn.dot(p.row.arm_a);
                 let (mut bias, mut mass, mut give) = (0.0, 1.0, 0.0);
                 if gap > 0.0 {
                     bias = gap * PER_SUB;
@@ -377,9 +392,9 @@ impl World {
                     give = contact.impulse;
                 }
                 let before = p.row.impulse;
-                let wanted = before - p.row.mass * (mass * speed(&p.row, c.normal, a, b) + bias) - give * before;
+                let wanted = before - p.row.mass * (mass * speed(&p.row, c.normal, &a, &b) + bias) - give * before;
                 p.row.impulse = most(wanted, 0.0);
-                push(&p.row, c.normal, p.row.impulse - before, c, a, b);
+                push(&p.row, c.normal, p.row.impulse - before, c, &mut a, &mut b);
                 pressed += p.row.impulse;
             }
             let grip = c.friction * pressed;
@@ -391,34 +406,39 @@ impl World {
             }
             let before = [c.slide[0].impulse, c.slide[1].impulse];
             let wanted = [
-                before[0] - c.slide[0].mass * speed(&c.slide[0], c.side[0], a, b),
-                before[1] - c.slide[1].mass * speed(&c.slide[1], c.side[1], a, b),
+                before[0] - c.slide[0].mass * speed(&c.slide[0], c.side[0], &a, &b),
+                before[1] - c.slide[1].mass * speed(&c.slide[1], c.side[1], &a, &b),
             ];
             let size_sq = wanted[0] * wanted[0] + wanted[1] * wanted[1];
             let scale = if size_sq > grip * grip { grip / size_sq.sqrt() } else { 1.0 };
             for i in 0..2 {
                 c.slide[i].impulse = wanted[i] * scale;
-                push(&c.slide[i], c.side[i], c.slide[i].impulse - before[i], c, a, b);
+                push(&c.slide[i], c.side[i], c.slide[i].impulse - before[i], c, &mut a, &mut b);
             }
+            motion[c.a] = a;
+            motion[c.b] = b;
         }
     }
 
     fn bounce(&mut self) {
+        let (motion, points) = (&mut self.motion[..], &mut self.points[..]);
         for c in &self.contacts {
             if c.bounce == 0.0 {
                 continue;
             }
-            let (a, b) = two_motions(&mut self.motion, c.a, c.b);
-            for i in c.first..c.first + c.count {
-                let p = &mut self.points[i];
+            debug_assert!(c.a != c.b);
+            let (mut a, mut b) = (motion[c.a], motion[c.b]);
+            for p in &mut points[c.first..c.first + c.count] {
                 if p.speed > -BOUNCE_SPEED || p.total == 0.0 {
                     continue;
                 }
                 let before = p.row.impulse;
-                p.row.impulse = most(before - p.row.mass * (speed(&p.row, c.normal, a, b) + c.bounce * p.speed), 0.0);
-                push(&p.row, c.normal, p.row.impulse - before, c, a, b);
+                p.row.impulse = most(before - p.row.mass * (speed(&p.row, c.normal, &a, &b) + c.bounce * p.speed), 0.0);
+                push(&p.row, c.normal, p.row.impulse - before, c, &mut a, &mut b);
                 p.total += p.row.impulse - before;
             }
+            motion[c.a] = a;
+            motion[c.b] = b;
         }
     }
 
@@ -439,6 +459,7 @@ impl World {
             }
         }
         self.touches.clear();
+        let points = &self.points[..];
         for c in &self.contacts {
             let mut t = Touch {
                 a: c.a,
@@ -453,17 +474,16 @@ impl World {
             let (mut pressed, mut fastest) = (0.0, 0.0);
             let share = 1.0 / c.count as f32;
             let mut mid_b = Vec3::default();
-            let mut hardest = c.first;
-            for i in 0..c.count {
-                let k = c.first + i;
-                let p = &self.points[k];
+            let mut hardest = 0;
+            let pts = &points[c.first..c.first + c.count];
+            for (i, p) in pts.iter().enumerate() {
                 t.place[i] = c.place[i];
                 t.push[i] = p.row.impulse;
                 pressed += p.total;
                 mid_b = mid_b + c.place[i] * share;
                 if p.total > 0.0 && p.speed < fastest {
                     fastest = p.speed;
-                    hardest = k;
+                    hardest = i;
                 }
             }
             self.touches.push(t);
@@ -471,7 +491,7 @@ impl World {
             let (b_at, b_axes) = (self.bodies[c.b].at, self.bodies[c.b].axes);
             let mid_w = b_at + b_axes.mul_vec(mid_b);
             if fastest < -BOUNCE_SPEED {
-                self.meetings.push(Meeting { place: b_at + b_axes.mul_vec(c.place[hardest - c.first]), speed: -fastest, a: c.a, b: c.b });
+                self.meetings.push(Meeting { place: b_at + b_axes.mul_vec(c.place[hardest]), speed: -fastest, a: c.a, b: c.b });
             }
             self.bodies[c.a].load += pressed * (0.5 / STEP);
             self.bodies[c.b].load += pressed * (0.5 / STEP);
@@ -512,7 +532,7 @@ impl World {
     }
 
     pub fn check_joints(&mut self) {
-        let mut limp = Vec::new();
+        self.limp.clear();
         let mut lost = false;
         for r in &self.rows {
             let (ja, jb, at_a, at_b) = {
@@ -572,7 +592,7 @@ impl World {
                 }
                 if broke {
                     if j.figure >= 0 && !j.limp {
-                        limp.push(j.figure);
+                        self.limp.push(j.figure);
                     } else {
                         let b = &self.bodies[j.b];
                         self.snapped_at = b.at + b.axes.mul_vec(j.at_b);
@@ -656,9 +676,9 @@ impl World {
             self.joints.retain(|j| j.force != 0.0);
             self.links_fresh = false;
         }
-        if !limp.is_empty() {
+        if !self.limp.is_empty() {
             for j in &mut self.joints {
-                if j.figure >= 0 && limp.contains(&j.figure) {
+                if j.figure >= 0 && self.limp.contains(&j.figure) {
                     j.limp = true;
                 }
             }

@@ -48,6 +48,10 @@ pub struct Body {
     pub fatigue: f32,
     pub joint_damage: f32,
     pub axes: Axes,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Aabb {
     pub low: Vec3,
     pub high: Vec3,
 }
@@ -287,7 +291,8 @@ fn each_cell(low: Vec3, high: Vec3, mut visit: impl FnMut(usize)) {
     }
 }
 
-fn near(a: &Body, b: &Body) -> bool {
+#[inline(always)]
+fn near(a: Aabb, b: Aabb) -> bool {
     a.low.x <= b.high.x && b.low.x <= a.high.x && a.low.y <= b.high.y && b.low.y <= a.high.y && a.low.z <= b.high.z && b.low.z <= a.high.z
 }
 
@@ -303,6 +308,7 @@ fn run_up(counts: &mut [u32]) -> usize {
 #[derive(Default)]
 pub struct World {
     pub bodies: Vec<Body>,
+    pub aabb: Vec<Aabb>,
     pub motion: Vec<Motion>,
     pub meetings: Vec<Meeting>,
     pub broken: i32,
@@ -330,12 +336,14 @@ pub struct World {
     pub contacts: Vec<ContactRow>,
     pub points: Vec<PointRow>,
     pub rows: Vec<JointRow>,
+    pub limp: Vec<i32>,
 }
 
 impl World {
     pub fn reset(&mut self) {
         *self = Self::default();
         self.bodies.push(Body { live: true, awake: false, friction: 0.6, axes: axes_of(Quat::default()), ..Body::default() });
+        self.aabb.push(Aabb::default());
         self.motion.push(Motion::default());
         self.mass.push(Mass::default());
         self.beam_loads.push(BeamLoad::default());
@@ -355,14 +363,14 @@ impl World {
             abs_v(b.axes.cols[0]) * b.half.x + abs_v(b.axes.cols[1]) * b.half.y + abs_v(b.axes.cols[2]) * b.half.z
         };
         let margin = v3(MARGIN, MARGIN, MARGIN);
-        b.low = b.at - around - margin;
-        b.high = b.at + around + margin;
-        if !b.ball {
-            return;
+        let mut low = b.at - around - margin;
+        let mut high = b.at + around + margin;
+        if b.ball {
+            let path = self.motion[i].v * STEP;
+            low = low + v3(least(path.x, 0.0), least(path.y, 0.0), least(path.z, 0.0));
+            high = high + v3(most(path.x, 0.0), most(path.y, 0.0), most(path.z, 0.0));
         }
-        let path = self.motion[i].v * STEP;
-        b.low = b.low + v3(least(path.x, 0.0), least(path.y, 0.0), least(path.z, 0.0));
-        b.high = b.high + v3(most(path.x, 0.0), most(path.y, 0.0), most(path.z, 0.0));
+        self.aabb[i] = Aabb { low, high };
     }
 
     pub fn add(&mut self, mut b: Body, density: f32, velocity: Vec3) -> i32 {
@@ -386,6 +394,7 @@ impl World {
         b.live = true;
         b.awake = true;
         self.bodies.push(b);
+        self.aabb.push(Aabb::default());
         self.motion.push(Motion { v: velocity, w: Vec3::default() });
         self.mass.push(Mass::default());
         self.beam_loads.push(BeamLoad::default());
@@ -567,13 +576,13 @@ impl World {
         self.cells.resize(CELLS + 1, 0);
         for i in 1..self.bodies.len() {
             if self.bodies[i].live {
-                each_cell(self.bodies[i].low, self.bodies[i].high, |c| self.cells[c] += 1);
+                each_cell(self.aabb[i].low, self.aabb[i].high, |c| self.cells[c] += 1);
             }
         }
         self.cell_parts.resize(run_up(&mut self.cells), 0);
         for i in (1..self.bodies.len()).rev() {
             if self.bodies[i].live {
-                each_cell(self.bodies[i].low, self.bodies[i].high, |c| {
+                each_cell(self.aabb[i].low, self.aabb[i].high, |c| {
                     self.cells[c] -= 1;
                     self.cell_parts[self.cells[c] as usize] = i as u32;
                 });
@@ -606,7 +615,8 @@ impl World {
         self.link_partners();
         self.contacts.clear();
         self.points.clear();
-        self.rank.resize(self.bodies.len(), 0);
+        self.rank.fill(usize::MAX);
+        self.rank.resize(self.bodies.len(), usize::MAX);
         for (k, &i) in self.awake_list.iter().enumerate() {
             self.rank[i] = k;
         }
@@ -627,14 +637,15 @@ impl World {
         }
     }
 
-    fn find_touch(&self, a: usize, b: usize) -> Option<Touch> {
+    #[inline(always)]
+    fn find_touch(&self, a: usize, b: usize) -> Option<usize> {
         let mut t = self.first_touch[b];
         while t >= 0 {
-            let touch = self.touches[t as usize];
-            if touch.a == a {
-                return Some(touch);
+            let idx = t as usize;
+            if self.touches[idx].a == a {
+                return Some(idx);
             }
-            t = self.next_touch[t as usize];
+            t = self.next_touch[idx];
         }
         None
     }
@@ -646,18 +657,20 @@ impl World {
             self.seen[self.link_parts[k as usize] as usize] = rank;
         }
         let mut found = Manifold::default();
-        if self.seen[0] != rank && collide_ground(&self.bodies[i], self.motion[i].v, &mut found) {
+        let bi_aabb = self.aabb[i];
+        if self.seen[0] != rank && collide_ground(&self.bodies[i], bi_aabb.low.y, self.motion[i].v, &mut found) {
             let old = self.find_touch(0, i);
-            self.touch(0, i, old.as_ref(), &found);
+            self.touch(0, i, old, &found);
         }
-        let (low, high) = (self.bodies[i].low, self.bodies[i].high);
-        let (yc0, yc1) = (cell(low.y), cell(high.y));
-        let (zc0, zc1) = (cell(low.z), cell(high.z));
-        let (xc0, xc1) = (cell(low.x), cell(high.x));
+        let (yc0, yc1) = (cell(bi_aabb.low.y), cell(bi_aabb.high.y));
+        let (zc0, zc1) = (cell(bi_aabb.low.z), cell(bi_aabb.high.z));
+        let (xc0, xc1) = (cell(bi_aabb.low.x), cell(bi_aabb.high.x));
         for y in yc0..=yc1 {
+            let y_off = (y & (UP - 1)) * (ACROSS * ACROSS);
             for z in zc0..=zc1 {
+                let yz_off = y_off + (z & (ACROSS - 1)) * ACROSS;
                 for x in xc0..=xc1 {
-                    let c = ((x & (ACROSS - 1)) + (z & (ACROSS - 1)) * ACROSS + (y & (UP - 1)) * (ACROSS * ACROSS)) as usize;
+                    let c = (yz_off + (x & (ACROSS - 1))) as usize;
                     let (start, end) = (self.cells[c] as usize, self.cells[c + 1] as usize);
                     for k in start..end {
                         let j = self.cell_parts[k] as usize;
@@ -665,18 +678,18 @@ impl World {
                             continue;
                         }
                         self.seen[j] = rank;
-                        if (self.bodies[j].awake && self.rank[j] < rank) || !near(&self.bodies[i], &self.bodies[j]) {
+                        if self.rank[j] < rank || !near(bi_aabb, self.aabb[j]) {
                             continue;
                         }
                         let (a, b) = (i.min(j), i.max(j));
                         let old = self.find_touch(a, b);
-                        let hint = old.map_or(-1, |t| t.axis);
+                        let hint = old.map_or(-1, |idx| self.touches[idx].axis);
                         let approach = (self.motion[b].v - self.motion[a].v) * STEP;
                         if !collide(&self.bodies[a], &self.bodies[b], approach, hint, &mut found) {
                             continue;
                         }
                         self.wake(j);
-                        self.touch(a, b, old.as_ref(), &found);
+                        self.touch(a, b, old, &found);
                     }
                 }
             }
@@ -716,7 +729,7 @@ impl World {
             return;
         }
         let island = self.bodies[i].island;
-        self.rank.resize(self.bodies.len(), 0);
+        self.rank.resize(self.bodies.len(), usize::MAX);
         self.first_touch.resize(self.bodies.len(), -1);
         for k in 1..self.bodies.len() {
             let b = &mut self.bodies[k];
@@ -728,17 +741,21 @@ impl World {
             self.rank[k] = self.awake_list.len();
             self.awake_list.push(k);
         }
-        let mut kept = Vec::new();
-        for t in self.resting.drain(..) {
+        let mut write = 0;
+        for read in 0..self.resting.len() {
+            let t = self.resting[read];
             if !self.bodies[t.b].awake {
-                kept.push(t);
+                if read != write {
+                    self.resting[write] = t;
+                }
+                write += 1;
             } else {
                 self.touches.push(t);
                 self.next_touch.push(self.first_touch[t.b]);
                 self.first_touch[t.b] = self.next_touch.len() as i32 - 1;
             }
         }
-        self.resting = kept;
+        self.resting.truncate(write);
     }
 
     fn root(parent: &mut [usize], mut i: usize) -> usize {
@@ -787,14 +804,18 @@ impl World {
             self.bodies[i].island = r;
             self.motion[i] = Motion::default();
         }
-        let mut kept = Vec::new();
-        for t in self.touches.drain(..) {
+        let mut write = 0;
+        for read in 0..self.touches.len() {
+            let t = self.touches[read];
             if self.bodies[t.b].awake {
-                kept.push(t);
+                if read != write {
+                    self.touches[write] = t;
+                }
+                write += 1;
             } else {
                 self.resting.push(t);
             }
         }
-        self.touches = kept;
+        self.touches.truncate(write);
     }
 }

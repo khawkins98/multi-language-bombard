@@ -39,17 +39,23 @@ impl DrawingList {
 
     pub fn draw(&mut self, game: &Game, show_stress: bool) {
         self.things.clear();
+        self.things.reserve(game.parts.len() + 6);
         self.things.push(Thing::new(v3(0.0, -1.0, 0.0), Quat::default(), v3(150.0, 1.0, 150.0), 0.66, Shape::Box, Look::Ground));
         self.put_cannon(game);
-        self.stress.clear();
         self.stress.resize(game.parts.len(), [0.0; 8]);
         phys::stress(&mut self.stress);
         let live = game.parts.iter().zip(&game.poses).zip(&self.stress).filter(|((part, _), _)| part.live);
-        self.things.extend(live.map(|((part, pose), &stress)| {
-            let shape = if matches!(part.material, Material::Shot(_)) { Shape::Ball } else { Shape::Box };
-            let thing = Thing::new(pose.at, pose.turn, part.half, part.shade, shape, part.look);
-            if show_stress { thing.stressed(stress) } else { thing.damaged(stress[7]) }
-        }));
+        if show_stress {
+            self.things.extend(live.map(|((part, pose), &stress)| {
+                let shape = if matches!(part.material, Material::Shot(_)) { Shape::Ball } else { Shape::Box };
+                Thing::new(pose.at, pose.turn, part.half, part.shade, shape, part.look).stressed(stress)
+            }));
+        } else {
+            self.things.extend(live.map(|((part, pose), &stress)| {
+                let shape = if matches!(part.material, Material::Shot(_)) { Shape::Ball } else { Shape::Box };
+                Thing::new(pose.at, pose.turn, part.half, part.shade, shape, part.look).damaged(stress[7])
+            }));
+        }
         let eye = v3(
             game.eye.x - sin(game.yaw) * (game.kick * 0.12),
             game.eye.y + game.kick * 0.04,

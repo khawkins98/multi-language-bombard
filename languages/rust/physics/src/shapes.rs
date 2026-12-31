@@ -405,9 +405,9 @@ pub fn collide(a: &Body, b: &Body, approach: Vec3, hint: i32, out: &mut Manifold
     boxes(a, b, hint, out)
 }
 
-pub fn collide_ground(b: &Body, velocity: Vec3, out: &mut Manifold) -> bool {
+pub fn collide_ground(b: &Body, low_y: f32, velocity: Vec3, out: &mut Manifold) -> bool {
     let margin = MARGIN + most(-velocity.y * STEP, 0.0);
-    if b.low.y > margin || b.at.x.abs() > 150.0 || b.at.z.abs() > 150.0 {
+    if low_y > margin || b.at.x.abs() > 150.0 || b.at.z.abs() > 150.0 {
         return false;
     }
     out.normal = v3(0.0, 1.0, 0.0);

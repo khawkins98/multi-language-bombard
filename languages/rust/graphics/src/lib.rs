@@ -154,6 +154,25 @@ struct Graphics {
     glass: Vec<(usize, f32)>,
 }
 
+#[inline(always)]
+fn put_inst(dst: &mut [f32; INST], src: &[f32; THING], paint: [f32; 3]) {
+    dst[0..10].copy_from_slice(&src[0..10]);
+    let shade = src[10];
+    let kind = src[12] as i32;
+    let colour = if kind == LOOK_SHOT {
+        paint.map(|v| shade * 0.15 + v * 0.85)
+    } else {
+        let tint = TINTS[if (0..9).contains(&kind) { kind as usize } else { 0 }];
+        tint.map(|v| v * shade)
+    };
+    dst[10..13].copy_from_slice(&colour);
+    dst[13] = if kind == LOOK_GLASS { GLASS_ALPHA } else { 1.0 };
+    dst[14..17].copy_from_slice(&src[13..16]);
+    dst[17] = src[19];
+    dst[18..21].copy_from_slice(&src[16..19]);
+    dst[21] = src[20];
+}
+
 impl Graphics {
     fn new() -> Graphics {
         let sun = v3(0.45, 0.75, 0.5).unit();
@@ -242,24 +261,6 @@ impl Graphics {
         gl_draw_arrays_instanced(TRIANGLES, first, count, n);
     }
 
-    fn put(&mut self, to: usize, from: usize, paint: [f32; 3]) {
-        self.list[to..to + 10].copy_from_slice(&self.input[from..from + 10]);
-        let shade = self.input[from + 10];
-        let kind = self.input[from + 12] as i32;
-        let colour = if kind == LOOK_SHOT {
-            paint.map(|v| shade * 0.15 + v * 0.85)
-        } else {
-            let tint = TINTS[if (0..9).contains(&kind) { kind as usize } else { 0 }];
-            tint.map(|v| v * shade)
-        };
-        self.list[to + 10..to + 13].copy_from_slice(&colour);
-        self.list[to + 13] = if kind == LOOK_GLASS { GLASS_ALPHA } else { 1.0 };
-        self.list[to + 14..to + 17].copy_from_slice(&self.input[from + 13..from + 16]);
-        self.list[to + 17] = self.input[from + 19];
-        self.list[to + 18..to + 21].copy_from_slice(&self.input[from + 16..from + 19]);
-        self.list[to + 21] = self.input[from + 20];
-    }
-
     fn frame(&mut self, count: usize, width: i32, height: i32) {
         self.input.resize(12 + count * THING, 0.0);
         read_in(&mut self.input);
@@ -279,13 +280,13 @@ impl Graphics {
         }
         self.glass.clear();
 
-        for i in 0..count {
-            let k = 12 + i * THING;
-            let (x, y, z) = (self.input[k], self.input[k + 1], self.input[k + 2]);
-            let (hx, hy, hz) = (self.input[k + 7], self.input[k + 8], self.input[k + 9]);
+        let (things, _) = self.input[12..12 + count * THING].as_chunks::<THING>();
+        for (i, src) in things.iter().enumerate() {
+            let (x, y, z) = (src[0], src[1], src[2]);
+            let (hx, hy, hz) = (src[7], src[8], src[9]);
             let reach = ((hx * hx + hy * hy) + hz * hz).sqrt();
             let seen = edges.iter().all(|p| ((p.a * x + p.b * y) + p.c * z) + p.d >= -reach * p.len);
-            let kind = self.input[k + 12] as i32;
+            let kind = src[12] as i32;
             if kind == LOOK_GLASS {
                 if !seen {
                     continue;
@@ -293,7 +294,7 @@ impl Graphics {
                 let (dx, dy, dz) = (x - eye.x, y - eye.y, z - eye.z);
                 self.glass.push((i, (dx * dx + dy * dy) + dz * dz));
             } else {
-                let ball = if self.input[k + 11] != 0.0 { 2 } else { 0 };
+                let ball = if src[11] != 0.0 { 2 } else { 0 };
                 self.groups[ball + usize::from(seen)].push(i);
             }
         }
@@ -303,19 +304,15 @@ impl Graphics {
         if self.list.len() < total * INST {
             self.list.resize(total * INST * 2, 0.0);
         }
-        let mut to = 0;
-        for group in 0..4 {
-            let len = self.groups[group].len();
-            for j in 0..len {
-                let i = self.groups[group][j];
-                self.put(to * INST, 12 + i * THING, paint);
-                to += 1;
+        let (dsts, _) = self.list[..total * INST].as_chunks_mut::<INST>();
+        let mut out = dsts.iter_mut();
+        for group in &self.groups {
+            for &i in group {
+                put_inst(out.next().unwrap(), &things[i], paint);
             }
         }
-        for j in 0..self.glass.len() {
-            let i = self.glass[j].0;
-            self.put(to * INST, 12 + i * THING, paint);
-            to += 1;
+        for &(i, _) in &self.glass {
+            put_inst(out.next().unwrap(), &things[i], paint);
         }
 
         let (hidden_boxes, boxes, hidden_balls, balls, glass) = (

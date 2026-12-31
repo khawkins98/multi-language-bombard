@@ -277,35 +277,42 @@ extern "C" fn phys_crushed(h: u64) -> i32 {
 #[unsafe(no_mangle)]
 extern "C" fn phys_poses(h: u64) -> i32 {
     with(h, |p| {
-        for i in 1..p.world.bodies.len() {
-            let (at, turn) = (p.world.bodies[i].at, p.world.bodies[i].turn);
-            p.put(at);
-            p.out.extend_from_slice(&[turn.x, turn.y, turn.z, turn.w]);
+        let count = p.world.bodies.len() - 1;
+        p.out.reserve(count * 7);
+        for b in &p.world.bodies[1..] {
+            p.out.extend_from_slice(&[b.at.x, b.at.y, b.at.z, b.turn.x, b.turn.y, b.turn.z, b.turn.w]);
         }
-        let n = p.world.bodies.len() as i32 - 1;
-        p.send(n)
+        p.send(count as i32)
     })
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn phys_stress(h: u64) -> i32 {
     with(h, |p| {
-        for i in 1..p.world.bodies.len() {
-            let b = &p.world.bodies[i];
+        let count = p.world.bodies.len() - 1;
+        p.out.reserve(count * 8);
+        for b in &p.world.bodies[1..] {
             if !b.live {
                 p.out.extend_from_slice(&[0.0; 8]);
             } else {
                 let health = most(1.0 - b.fatigue, 0.05);
-                for k in 0..6 {
+                let s = |k: usize| {
                     let c = if b.strength > 0.0 { (b.face_load[k] / b.strength) / health } else { 0.0 };
-                    p.out.push(most(c, b.face_strain[k]));
-                }
-                p.out.push(if b.strength > 0.0 { b.bend_stress / health } else { 0.0 });
-                p.out.push(most(b.joint_damage, b.fatigue));
+                    most(c, b.face_strain[k])
+                };
+                p.out.extend_from_slice(&[
+                    s(0),
+                    s(1),
+                    s(2),
+                    s(3),
+                    s(4),
+                    s(5),
+                    if b.strength > 0.0 { b.bend_stress / health } else { 0.0 },
+                    most(b.joint_damage, b.fatigue),
+                ]);
             }
         }
-        let n = p.world.bodies.len() as i32 - 1;
-        p.send(n)
+        p.send(count as i32)
     })
 }
 
