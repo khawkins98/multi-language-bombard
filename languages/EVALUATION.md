@@ -1,6 +1,104 @@
 # Language evaluation
 
+## JavaScript optimization (2027-01-01)
+
+**Small manor took 35% less CPU time per step and frame** in JavaScript,
+down from 83.8 to 54.3 ms. The largest percentage saving came after the
+collapse, when the solver handles many pieces of rubble. Physics with the
+C++ game rules still exceeds the 16.7 ms budget for 60 frames per second.
+To keep the JavaScript game rules and reduce physics time, choose a Wasm
+solver in **Custom**.
+
+### Before and after
+
+The [earlier run](#five-language-comparison-2027-01-01) used the JavaScript
+in `0681ef8`. The rerun used `a03634b`, with the same game rules and twelve
+Wasm modules. Both used Node 24.18.0 on the same Ryzen 7 7840HS under WSL2.
+Parentheses show how far apart the odd and even rounds were, allowing one
+clock tick. Time saved uses the displayed numbers.
+
+| JavaScript work | Before | After | Time saved |
+| --- | ---: | ---: | ---: |
+| Small manor, step and frame, ms | 83.8 (3%) | 54.3 (1%) | 35% |
+| Small manor collapse, ms | 80.3 (5%) | 50.4 (0%) | 37% |
+| Small manor rubble, ms | 122 (1%) | 68.6 (1%) | 44% |
+| Manor collapse, ms | 204 (6%) | 132 (3%) | 35% |
+| Great manor collapse, ms | 275 (4%) | 186 (8%) | 32% |
+| Graphics, 1,843 things, µs | 474 (7%) | 312 (2%) | 34% |
+
+The [solver](web/solver.js) packs active contacts and body motion into
+reusable `Float64Array` buffers. It reads the same data in order through six
+substeps, then saves the impulses on each contact for the next step. This
+keeps sleeping contacts valid when active pairs reuse the buffers. The
+[renderer](web/graphics.js) reuses the four view planes, drawing groups
+and glass distances, and checks visibility without a callback per object.
+
+### All five implementations after the change
+
+Four rounds of [the standard benchmark](#step-4-run-uncontested-benchmarks)
+ran one section at a time. The first four rows use C++ physics, the four
+collapse and rubble rows use C++ game rules, and graphics uses one Siege
+scene. Only the last row uses each language for all three parts. WebGL calls
+are stubbed out.
+
+| Work per step or frame | Blood | C++ | Rust | Zig | JavaScript |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Siege with C++ physics, ms | 8.07 (1%) | 8.05 (1%) | 7.23 (11%) | 8.03 (1%) | 8.84 (0%) |
+| Rules at rest, µs | 86.0 (9%) | 89.8 (4%) | 92.7 (6%) | 92.6 (2%) | 115 (5%) |
+| Drawing list, µs | 162 (1%) | 176 (1%) | 237 (0%) | 171 (1%) | 271 (5%) |
+| Start Siege, ms | 7.70 (12%) | 3.86 (22%) | 3.85 (108%) | 3.85 (43%) | 11.5 (40%) |
+| Small manor collapse, ms | 12.3 (1%) | 11.0 (1%) | 11.3 (1%) | 11.9 (1%) | 50.4 (0%) |
+| Small manor rubble, ms | 23.2 (1%) | 20.6 (1%) | 21.3 (1%) | 22.3 (1%) | 68.6 (1%) |
+| Manor collapse, ms | 29.9 (1%) | 26.7 (1%) | 27.6 (0%) | 29.0 (1%) | 132 (3%) |
+| Great manor collapse, ms | 38.6 (0%) | 34.9 (0%) | 35.8 (1%) | 37.6 (0%) | 186 (8%) |
+| Graphics, 1,843 things, µs | 108 (9%) | 92.0 (9%) | 78.4 (14%) | 95.4 (11%) | 312 (2%) |
+| Small manor, step and frame, ms | 12.7 (2%) | 11.5 (2%) | 11.8 (2%) | 12.3 (1%) | 54.3 (1%) |
+
+The clock could not isolate physics inside a Siege step. Startup varied
+too much to rank reliably. The 11% spread on Rust's Siege step also makes
+its apparent lead inconclusive. A second four-round run of Great manor
+alone also measured 186 ms for JavaScript, with a 9% spread. The table
+keeps the first result.
+
+### Download and memory
+
+| Cost | Blood | C++ | Rust | Zig | JavaScript |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| All three parts, gzip KB | 88.2 | 62.5 | 71.7 | 60.7 | 33.8 |
+| Small manor, all Wasm modules at step 500, MiB | 8.3 | 8.9 | 8.8 | 10.9 | — |
+
+The change added 93 [source lines](README.md#code) and 1,784 compressed
+bytes. The JavaScript game, physics and graphics modules compress to 10.3,
+19.3 and 4.3 KB respectively. Totals use unrounded bytes. The shared page,
+loader, shaders and sound are excluded.
+
+In a separate run, V8 heap growth fell from **19.42 to 10.88 MiB**, while
+array buffer growth rose from **0.71 to 3.07 MiB**. Together, these two
+measurements fell from 20.13 to 13.95 MiB, a 31% reduction. Both samples
+held 1,549 live parts after 500 steps and used garbage collection before
+and after the measured replay. These are retained allocations above a warm
+baseline. They exclude other process memory and cannot be compared directly
+with Wasm linear memory.
+
+### Checks on the optimized version
+
+- All 483 conformance checks passed. A new check in each implementation
+  wakes a sleeping pile after 64 unrelated boxes have exercised the solver.
+- All 30 [JavaScript replays](README.md#change-it) matched the earlier
+  implementation across 24,900 steps. The cumulative hashes of drawing lists
+  and sound events matched at every step, as did all final states.
+- A separate comparison fed both JavaScript renderers the same C++ scenes.
+  WebGL call and buffer hashes and a projected test point agreed across
+  8,300 frames. A Cottage smoke test exercised all 125 module combinations.
+- Headless Chromium with software WebGL fired and replayed a shot with
+  stress display enabled and ran JavaScript and Zig side by side. Physical
+  phones, hardware WebGL, Safari and Firefox remain untested.
+
 ## Five-language comparison (2027-01-01)
+
+The [optimization rerun](#javascript-optimization-2027-01-01) supersedes
+the timings, memory and sizes below. The scorecard records the original
+judgments before the JavaScript changes.
 
 [Issue #3](https://github.com/khawkins98/multi-language-bombard/issues/3) proposed
 Zig for checked WebAssembly and JavaScript for a browser baseline. Both now run

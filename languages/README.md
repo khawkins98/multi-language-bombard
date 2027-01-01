@@ -44,6 +44,21 @@ For a shorter timing run, use `node languages/tools/bench.mjs 2 graphics` or rep
 After editing JavaScript, `languages/tools/build.sh js` refreshes the page in `dist/`.
 The Node checks read JavaScript directly from `web/`.
 
+To check a JavaScript optimization, run conformance before and after the edit
+on the same Node version, saving each run to a different file.
+
+```sh
+JS_TRACES=/tmp/bombard-before.jsonl node languages/tools/conformance.mjs
+# Make the change, then run the same scripts.
+JS_TRACES=/tmp/bombard-after.jsonl node languages/tools/conformance.mjs
+cmp /tmp/bombard-before.jsonl /tmp/bombard-after.jsonl
+```
+
+Each line records the game, physics, script index, cumulative frame and sound
+hashes, and final state. A difference tells you which replay to investigate.
+The hashes cover the drawing list sent to the renderer. The graphics checks
+exercise WebGL calls separately.
+
 To use your own sounds, put the files in `web/` and name them at the top of
 [`web/sound.js`](web/sound.js). Sounds without a file are made by `web/synth.js`.
 
@@ -58,13 +73,16 @@ every push to `main`, or when someone starts it by hand.
 
 ## What it shows
 
-**Zig tied Rust at 12.3 ms** for one step and frame during the Small manor
-collapse in Node on a Ryzen 7 7840HS. C++ took 11.5 ms, Blood 12.8 ms and
-JavaScript 83.8 ms. JavaScript had the smallest download at 32.0 KB.
-Zig had the smallest WebAssembly download at 60.7 KB.
+**JavaScript took 35% less time** after optimizing physics and graphics.
+One step and frame during the Small manor collapse took 54.3 ms in JavaScript,
+12.7 ms in Blood, 12.3 ms in Zig, 11.8 ms in Rust and 11.5 ms in C++.
+JavaScript had the smallest compressed download at 33.8 KB. Zig had the
+smallest WebAssembly download at 60.7 KB.
 
-See the [five-language comparison](EVALUATION.md#five-language-comparison-2027-01-01)
-for timings, memory, downloads and the tradeoffs when changing each version.
+These are Node CPU timings on a Ryzen 7 7840HS with WebGL calls stubbed out.
+See the [five-language rerun](EVALUATION.md#javascript-optimization-2027-01-01)
+for timings, memory and downloads, and the
+[scorecard](EVALUATION.md#five-language-scorecard) for the tradeoffs when changing each version.
 The [original scorecard](EVALUATION.md#scorecard) covers Blood, C++ and Rust on Apple M5.
 
 ### Code
@@ -76,10 +94,10 @@ strings, so they do not depend on line breaks.
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Shared maths | 38 / 343 | 40 / 338 | 95 / 390 | 92 / 547 | — |
 | Game | 857 / 5,571 | 841 / 5,293 | 1,045 / 5,273 | 824 / 4,958 | 658 / 4,176 |
-| Physics | 1,946 / 10,975 | 1,353 / 9,065 | 1,988 / 9,897 | 1,575 / 9,209 | 1,244 / 8,740 |
-| Graphics | 417 / 2,445 | 392 / 2,225 | 448 / 2,140 | 362 / 2,193 | 206 / 1,453 |
+| Physics | 1,946 / 10,975 | 1,353 / 9,065 | 1,988 / 9,897 | 1,575 / 9,209 | 1,324 / 9,440 |
+| Graphics | 417 / 2,445 | 392 / 2,225 | 448 / 2,140 | 362 / 2,193 | 219 / 1,528 |
 | Code to reach the other parts | 376 / 2,123 | 341 / 2,068 | 629 / 2,579 | 289 / 1,907 | 114 / 735 |
-| **All** | **3,634 / 21,457** | **2,967 / 18,989** | **4,205 / 20,279** | **3,142 / 18,814** | **2,222 / 15,104** |
+| **All** | **3,634 / 21,457** | **2,967 / 18,989** | **4,205 / 20,279** | **3,142 / 18,814** | **2,315 / 15,879** |
 
 JavaScript uses `Math` and keeps its vector helpers in physics. Its game calls the
 page and physics directly. Only the physics interface gets a separate count.
