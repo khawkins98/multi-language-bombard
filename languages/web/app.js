@@ -412,8 +412,14 @@ function again() {
     const past = [...log, ...(script ?? [])];
     shot = firstShot;
     start();
-    // Jump height depends on elapsed ticks even before the first shot.
-    script = fired(past) || past.some(a => a.name === "jump") ? past : past.map((action) => ({ ...action, since: 0 }));
+    if (fired(past) || past.some(a => a.name === "jump")) {
+        // Jump height depends on elapsed ticks even before the first shot.
+        script = past;
+    } else {
+        // Restore the view and weapon before the first playable frame of a swap.
+        for (const { name, args } of past) act(name, ...args);
+        showControls();
+    }
 }
 
 // ---------------------------------------------------------------- frames
