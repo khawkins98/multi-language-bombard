@@ -133,8 +133,10 @@ When `stress == 0`, every live part sends `(-1, -1, -1)` for `stress_neg` and
     stays below the sight. Wheel centres are 0.5 m below the base before recoil.
   - `muzzle = barrel_base + aim_dir * 2.2`. If this falls below 0.8 m, shorten
     the line from the eye to the muzzle to end at that height before tracing or firing.
-  - `game_aim_at(h, x, y, z)` sets `yaw = arctangent(x - eye.x, eye.z - z)`, refines
-    `pitch` four times from `muzzle`, and recomputes the landing ring.
+  - `game_aim_at(h, x, y, z)` sets `yaw = arctangent(x - eye.x, eye.z - z)`. If
+    `abs(pitch) > 0.75`, start from `0.06` so a near-vertical view cannot inflate
+    the estimated flight time. Refine `pitch` four times from `muzzle`, then
+    recompute the landing ring.
   - `game_fire` launches from `muzzle` along `aim_dir` using the current `eye`, `yaw` and
     `pitch`.
 - **Weapon rendering.** Each game picks the model for its current shot on every draw.

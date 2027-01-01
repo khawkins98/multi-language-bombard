@@ -308,6 +308,12 @@ async function rules({ game: language }) {
     );
 
     settle(mover);
+    for (const turn of [2, -2]) {
+        mover.turn(0, turn);
+        mover.aimAt(0, 1.3, 2);
+        check(near(mover.read("ringY"), 1.3, 0.01) && near(mover.read("ringZ"), 2, 0.15),
+            "game_aim_at finds the cottage after looking " + (turn > 0 ? "up" : "down"));
+    }
     for (let i = 0; i < 60; i++) mover.move(0, 1); // Move +12 m right to (12, 2.5, 30)
     for (let i = 0; i < 40; i++) mover.move(1, 0); // Move +8 m forward to (12, 2.5, 22)
     check(near(mover.read("eyeX"), 12) && near(mover.read("eyeZ"), 22), "moved cannon to (12, 2.5, 22)");

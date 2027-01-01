@@ -1,6 +1,7 @@
 #include "game.hpp"
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <ranges>
 #include <span>
 
@@ -150,6 +151,7 @@ void Game::move(float forward, float right, float up) {
 void Game::aim_at(Vec3 target) {
     const float speed = spec(picked).speed;
     yaw = arctangent(target.x - eye.x, eye.z - target.z);
+    if (std::abs(pitch) > 0.75f) pitch = 0.06f;
     for (int i = 0; i < 4; i++) {
         const Vec3 d = target - muzzle();
         const float flat = std::sqrt(d.x * d.x + d.z * d.z);

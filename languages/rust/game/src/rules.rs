@@ -293,6 +293,9 @@ impl Game {
     pub fn aim_at(&mut self, target: Vec3) {
         let speed = self.picked.spec().speed;
         self.yaw = atan2(target.x - self.eye.x, self.eye.z - target.z);
+        if self.pitch.abs() > 0.75 {
+            self.pitch = 0.06;
+        }
         for _ in 0..4 {
             let d = target - self.muzzle();
             let flat = (d.x * d.x + d.z * d.z).sqrt();

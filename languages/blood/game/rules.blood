@@ -222,6 +222,7 @@ pub fn Game.move_player(mut g: Game, forward: f32, right: f32, up: f32) needs { 
 pub fn Game.aim_at(mut g: Game, t: Vec3) needs { Phys } {
     let speed = g.picked.spec().speed
     g.yaw = atan2(t.x - g.eye.x, g.eye.z - t.z)
+    if g.pitch.abs() > 0.75 { g.pitch = 0.06 }
     for _ in 0..4 {
         let d = t.minus(g.muzzle())
         let flat = (d.x * d.x + d.z * d.z).sqrt()

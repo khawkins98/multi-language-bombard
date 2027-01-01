@@ -214,6 +214,7 @@ pub fn move(g: *Game, forward: f32, right: f32, up: f32) void {
 pub fn aimAt(g: *Game, target: Vec3) void {
     const speed = g.picked.spec().speed;
     g.yaw = math.arctangent(target.x - g.eye.x, g.eye.z - target.z);
+    if (@abs(g.pitch) > 0.75) g.pitch = 0.06;
     for (0..4) |_| {
         const d = target.sub(g.muzzle());
         const flat = @sqrt(d.x * d.x + d.z * d.z);

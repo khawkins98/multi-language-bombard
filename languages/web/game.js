@@ -125,6 +125,7 @@ export function createGame(physics, graphics, play, fields) {
     }
     function aimAt(x, y, z) {
         yaw = Math.atan2(x - eye[0], eye[2] - z);
+        if (Math.abs(pitch) > 0.75) pitch = 0.06;
         for (let i = 0; i < 4; i++) {
             const from = muzzle(), flat = Math.hypot(x - from[0], z - from[2]);
             const time = flat / (shots[picked].speed * Math.cos(pitch));
