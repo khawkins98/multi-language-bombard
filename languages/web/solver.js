@@ -11,47 +11,75 @@ export function softness(hz, damping) {
 }
 const CONTACT = softness(60, 5), LIMP = softness(1, 2), RIGID = { bias: 0, mass: 1, impulse: 0 };
 
-// Keep the two lever arms and their angular responses in the row itself.
-// This is the hottest loop on rubble, with up to six rows per contact.
-class Row {
-    constructor() {
-        this.ax = this.ay = this.az = this.bx = this.by = this.bz = 0;
-        this.tx = this.ty = this.tz = this.ux = this.uy = this.uz = 0;
-        this.mass = this.impulse = this.gap = this.speed = this.total = 0;
-        this.place = new Vec();
-    }
-    prepare(a, b, d, p, q, impulse) {
-        this.ax = p.y * d.z - p.z * d.y;
-        this.ay = p.z * d.x - p.x * d.z;
-        this.az = p.x * d.y - p.y * d.x;
-        this.bx = q.y * d.z - q.z * d.y;
-        this.by = q.z * d.x - q.x * d.z;
-        this.bz = q.x * d.y - q.y * d.x;
-        const m = a.inertia, n = b.inertia;
-        this.tx = m.xx * this.ax + m.xy * this.ay + m.xz * this.az;
-        this.ty = m.xy * this.ax + m.yy * this.ay + m.yz * this.az;
-        this.tz = m.xz * this.ax + m.yz * this.ay + m.zz * this.az;
-        this.ux = n.xx * this.bx + n.xy * this.by + n.xz * this.bz;
-        this.uy = n.xy * this.bx + n.yy * this.by + n.yz * this.bz;
-        this.uz = n.xz * this.bx + n.yz * this.by + n.zz * this.bz;
-        const ma = this.ax * this.tx + this.ay * this.ty + this.az * this.tz;
-        const mb = this.bx * this.ux + this.by * this.uy + this.bz * this.uz;
-        this.mass = 1 / (a.perMass + b.perMass + ma + mb);
-        this.impulse = impulse;
-    }
+// Only the active contacts need Jacobians. Pack their rows in solve order,
+// followed by the two friction rows of each contact. Keep the point and its
+// last impulse on the contact itself so sleeping pairs can skip many steps.
+// A contact starts with two body offsets, the start of friction, three
+// directions and the torsional friction data. Rows follow in the same buffer.
+const A = 0, B = 1, END = 2, NORMAL = 3, SIDE = 6, ACROSS = 9;
+const TWIST_A = 12, TWIST_B = 15, TWIST = 18, TWIST_MASS = 19, LEVER = 20, FRICTION = 21, HEADER = 22;
+const AX = 0, AY = 1, AZ = 2, BX = 3, BY = 4, BZ = 5; // lever arms crossed with the direction
+const TX = 6, TY = 7, TZ = 8, UX = 9, UY = 10, UZ = 11; // angular response per unit impulse
+const MASS = 12, IMPULSE = 13, GAP = 14, TOTAL = 15, STRIDE = 16;
+
+function prepareRow(data, i, a, b, d, p, q, impulse) {
+    const ax = data[i + AX] = p.y * d.z - p.z * d.y;
+    const ay = data[i + AY] = p.z * d.x - p.x * d.z;
+    const az = data[i + AZ] = p.x * d.y - p.y * d.x;
+    const bx = data[i + BX] = q.y * d.z - q.z * d.y;
+    const by = data[i + BY] = q.z * d.x - q.x * d.z;
+    const bz = data[i + BZ] = q.x * d.y - q.y * d.x;
+    const m = a.inertia, n = b.inertia;
+    const tx = data[i + TX] = m.xx * ax + m.xy * ay + m.xz * az;
+    const ty = data[i + TY] = m.xy * ax + m.yy * ay + m.yz * az;
+    const tz = data[i + TZ] = m.xz * ax + m.yz * ay + m.zz * az;
+    const ux = data[i + UX] = n.xx * bx + n.xy * by + n.xz * bz;
+    const uy = data[i + UY] = n.xy * bx + n.yy * by + n.yz * bz;
+    const uz = data[i + UZ] = n.xz * bx + n.yz * by + n.zz * bz;
+    const ma = ax * tx + ay * ty + az * tz;
+    const mb = bx * ux + by * uy + bz * uz;
+    data[i + MASS] = 1 / (a.perMass + b.perMass + ma + mb);
+    data[i + IMPULSE] = impulse;
 }
 
-function speed(r, d, a, b) {
-    return d.x * (b.v.x - a.v.x) + d.y * (b.v.y - a.v.y) + d.z * (b.v.z - a.v.z)
-        + (b.w.x * r.bx + b.w.y * r.by + b.w.z * r.bz) - (a.w.x * r.ax + a.w.y * r.ay + a.w.z * r.az);
+// All six substeps use one compact record per body. Velocity, angular
+// velocity, displacement and rotation each occupy three consecutive slots.
+const W = 3, MOVE = 6, SPIN = 9, INV = 12, INERTIA = 13, BODY = 19;
+function store(m, i, v) {
+    m[i] = v.x; m[i + 1] = v.y; m[i + 2] = v.z;
 }
-
-function push(r, d, a, b, impulse) {
-    const ia = impulse * a.perMass, ib = impulse * b.perMass;
-    a.v.x -= d.x * ia; a.v.y -= d.y * ia; a.v.z -= d.z * ia;
-    a.w.x -= r.tx * impulse; a.w.y -= r.ty * impulse; a.w.z -= r.tz * impulse;
-    b.v.x += d.x * ib; b.v.y += d.y * ib; b.v.z += d.z * ib;
-    b.w.x += r.ux * impulse; b.w.y += r.uy * impulse; b.w.z += r.uz * impulse;
+function read(m, i, v) {
+    return v.set(m[i], m[i + 1], m[i + 2]);
+}
+function add(m, i, v, scale) {
+    m[i] += v.x * scale; m[i + 1] += v.y * scale; m[i + 2] += v.z * scale;
+}
+function difference(m, a, b, v) {
+    return v.set(m[b] - m[a], m[b + 1] - m[a + 1], m[b + 2] - m[a + 2]);
+}
+function relative(m, a, b, data, d) {
+    return data[d] * (m[b] - m[a]) + data[d + 1] * (m[b + 1] - m[a + 1]) + data[d + 2] * (m[b + 2] - m[a + 2]);
+}
+function apply(m, at, data, d, scale) {
+    m[at] += data[d] * scale;
+    m[at + 1] += data[d + 1] * scale;
+    m[at + 2] += data[d + 2] * scale;
+}
+function speed(data, i, d, m, a, b) {
+    return relative(m, a, b, data, d)
+        + (m[b + W] * data[i + BX] + m[b + W + 1] * data[i + BY] + m[b + W + 2] * data[i + BZ])
+        - (m[a + W] * data[i + AX] + m[a + W + 1] * data[i + AY] + m[a + W + 2] * data[i + AZ]);
+}
+function push(data, i, d, m, a, b, impulse) {
+    if (impulse === 0) return;
+    apply(m, a, data, d, -impulse * m[a + INV]);
+    apply(m, b, data, d, impulse * m[b + INV]);
+    m[a + W] -= data[i + TX] * impulse;
+    m[a + W + 1] -= data[i + TY] * impulse;
+    m[a + W + 2] -= data[i + TZ] * impulse;
+    m[b + W] += data[i + UX] * impulse;
+    m[b + W + 1] += data[i + UY] * impulse;
+    m[b + W + 2] += data[i + UZ] * impulse;
 }
 
 class Contact {
@@ -59,14 +87,9 @@ class Contact {
         this.a = this.b = this.next = null;
         this.normal = new Vec();
         this.axis = this.count = 0;
-        this.rows = [new Row(), new Row(), new Row(), new Row()];
-        this.side = new Vec();
-        this.across = new Vec();
-        this.slide = new Row();
-        this.slip = new Row();
-        this.twistA = new Vec();
-        this.twistB = new Vec();
-        this.twist = this.twistMass = this.lever = this.friction = this.bounce = 0;
+        this.start = this.end = 0;
+        this.points = Array.from({ length: 4 }, () => ({ place: new Vec(), impulse: 0, speed: 0 }));
+        this.slide = this.slip = this.twist = this.bounce = 0;
     }
 }
 
@@ -118,22 +141,30 @@ class JointRow {
     }
 }
 
-// Torque from an impulse, multiplied by inverse inertia, added to angular speed.
-function turn(b, p, scale) {
-    const m = b.inertia, w = b.w;
-    w.x += scale * (m.xx * p.x + m.xy * p.y + m.xz * p.z);
-    w.y += scale * (m.xy * p.x + m.yy * p.y + m.yz * p.z);
-    w.z += scale * (m.xz * p.x + m.yz * p.y + m.zz * p.z);
+// Linear velocity at a point offset by r, or the corresponding displacement.
+function pointVelocity(m, b, r, out) {
+    const x = m[b + W], y = m[b + W + 1], z = m[b + W + 2];
+    return out.set(y * r.z - z * r.y + m[b], z * r.x - x * r.z + m[b + 1], x * r.y - y * r.x + m[b + 2]);
 }
 
-function solveContact(c, biased) {
-    const { a, b, normal, rows } = c;
-    const move = normal.x * (b.move.x - a.move.x) + normal.y * (b.move.y - a.move.y) + normal.z * (b.move.z - a.move.z);
+// Torque from an impulse, multiplied by inverse inertia, added to angular speed.
+function turn(m, b, p, scale) {
+    const i = b + INERTIA;
+    m[b + W] += scale * (m[i] * p.x + m[i + 3] * p.y + m[i + 4] * p.z);
+    m[b + W + 1] += scale * (m[i + 3] * p.x + m[i + 1] * p.y + m[i + 5] * p.z);
+    m[b + W + 2] += scale * (m[i + 4] * p.x + m[i + 5] * p.y + m[i + 2] * p.z);
+}
+
+// Read a packed contact, update the two bodies in place and return the
+// next contact's offset. The slide and slip rows always follow the normals.
+function solveContact(at, data, m, biased) {
+    const a = data[at + A] | 0, b = data[at + B] | 0, normal = at + NORMAL, end = data[at + END] | 0;
+    const move = relative(m, a + MOVE, b + MOVE, data, normal);
     let pressed = 0;
-    for (let i = 0; i < c.count; i++) {
-        const r = rows[i];
-        const gap = r.gap + move + (b.spin.x * r.bx + b.spin.y * r.by + b.spin.z * r.bz)
-            - (a.spin.x * r.ax + a.spin.y * r.ay + a.spin.z * r.az);
+    for (let i = at + HEADER; i < end; i += STRIDE) {
+        const gap = data[i + GAP] + move
+            + (m[b + SPIN] * data[i + BX] + m[b + SPIN + 1] * data[i + BY] + m[b + SPIN + 2] * data[i + BZ])
+            - (m[a + SPIN] * data[i + AX] + m[a + SPIN + 1] * data[i + AY] + m[a + SPIN + 2] * data[i + AZ]);
         let bias = 0, mass = 1, give = 0;
         if (gap > 0) bias = gap * 360;
         else if (biased) {
@@ -141,44 +172,50 @@ function solveContact(c, biased) {
             bias = max(mass * min(gap + 0.001, 0) * CONTACT.bias, -4.5);
             give = CONTACT.impulse;
         }
-        const before = r.impulse;
-        r.impulse = max(before - r.mass * (mass * speed(r, normal, a, b) + bias) - give * before, 0);
-        push(r, normal, a, b, r.impulse - before);
-        pressed += r.impulse;
-        if (!biased) r.total += r.impulse;
+        const before = data[i + IMPULSE];
+        const impulse = max(before - data[i + MASS] * (mass * speed(data, i, normal, m, a, b) + bias) - give * before, 0);
+        data[i + IMPULSE] = impulse;
+        push(data, i, normal, m, a, b, impulse - before);
+        pressed += impulse;
+        if (!biased) data[i + TOTAL] += impulse;
     }
 
-    const grip = c.friction * pressed, before = c.twist, limit = grip * c.lever;
-    const spin = normal.x * (b.w.x - a.w.x) + normal.y * (b.w.y - a.w.y) + normal.z * (b.w.z - a.w.z);
-    c.twist = clamp(before - c.twistMass * spin, -limit, limit);
-    a.w.add(c.twistA, before - c.twist);
-    b.w.add(c.twistB, c.twist - before);
+    const grip = data[at + FRICTION] * pressed, before = data[at + TWIST], limit = grip * data[at + LEVER];
+    const spin = relative(m, a + W, b + W, data, normal);
+    const twist = clamp(before - data[at + TWIST_MASS] * spin, -limit, limit);
+    data[at + TWIST] = twist;
+    apply(m, a + W, data, at + TWIST_A, before - twist);
+    apply(m, b + W, data, at + TWIST_B, twist - before);
 
-    const r = c.slide, s = c.slip;
-    const x = r.impulse - r.mass * speed(r, c.side, a, b);
-    const y = s.impulse - s.mass * speed(s, c.across, a, b);
+    const r = end, s = r + STRIDE;
+    const x = data[r + IMPULSE] - data[r + MASS] * speed(data, r, at + SIDE, m, a, b);
+    const y = data[s + IMPULSE] - data[s + MASS] * speed(data, s, at + ACROSS, m, a, b);
     const sq = x * x + y * y, scale = sq > grip * grip ? grip / sqrt(sq) : 1;
-    push(r, c.side, a, b, x * scale - r.impulse);
-    push(s, c.across, a, b, y * scale - s.impulse);
-    r.impulse = x * scale;
-    s.impulse = y * scale;
+    push(data, r, at + SIDE, m, a, b, x * scale - data[r + IMPULSE]);
+    push(data, s, at + ACROSS, m, a, b, y * scale - data[s + IMPULSE]);
+    data[r + IMPULSE] = x * scale;
+    data[s + IMPULSE] = y * scale;
+    return s + STRIDE;
 }
 
-function bounce(c) {
-    const { a, b, normal } = c;
-    for (let i = 0; i < c.count; i++) {
-        const r = c.rows[i];
-        if (r.speed > -1 || r.total === 0) continue;
-        const before = r.impulse;
-        r.impulse = max(before - r.mass * (speed(r, normal, a, b) + c.bounce * r.speed), 0);
-        push(r, normal, a, b, r.impulse - before);
-        r.total += r.impulse - before;
+function bounce(c, data, m) {
+    const a = c.a.id * BODY, b = c.b.id * BODY, normal = c.start - HEADER + NORMAL;
+    for (let k = 0, i = c.start; k < c.count; k++, i += STRIDE) {
+        const incoming = c.points[k].speed;
+        if (incoming > -1 || data[i + TOTAL] === 0) continue;
+        const before = data[i + IMPULSE];
+        const impulse = max(before - data[i + MASS] * (speed(data, i, normal, m, a, b) + c.bounce * incoming), 0);
+        data[i + IMPULSE] = impulse;
+        push(data, i, normal, m, a, b, impulse - before);
+        data[i + TOTAL] += impulse - before;
     }
 }
 
 export class Solver {
     constructor() {
         this.contacts = [];
+        this.contactData = new Float64Array(0);
+        this.motion = new Float64Array(0);
         this.rows = [];
         this.meetings = [];
         this.limp = [];
@@ -191,6 +228,10 @@ export class Solver {
         this.extra = new Vec();
     }
 
+    memory() {
+        return this.contactData.byteLength + this.motion.byteLength;
+    }
+
     previous(a, b) {
         for (let c = b.firstTouch; c; c = c.next) if (c.a === a) return c;
         return null;
@@ -199,101 +240,124 @@ export class Solver {
     touch(a, b, old, found) {
         const c = this.free || new Contact();
         this.free = c.next;
+        const at = this.count ? this.contacts[this.count - 1].end + 2 * STRIDE : 0;
+        c.start = at + HEADER;
+        c.end = c.start + found.count * STRIDE;
+        const needed = c.end + 2 * STRIDE;
+        if (this.contactData.length < needed) {
+            const larger = new Float64Array(max(needed, 1024, 2 * this.contactData.length));
+            larger.set(this.contactData);
+            this.contactData = larger;
+        }
+        const data = this.contactData;
         this.contacts[this.count++] = c;
         c.a = a; c.b = b;
         c.count = found.count;
         c.axis = found.axis;
         const n = c.normal.copy(found.normal);
-        c.friction = sqrt(a.friction * b.friction);
+        data[at + A] = a.id * BODY;
+        data[at + B] = b.id * BODY;
+        data[at + END] = c.end;
+        data[at + FRICTION] = sqrt(a.friction * b.friction);
+        store(data, at + NORMAL, n);
         c.bounce = max(a.bounce, b.bounce);
         const share = 1 / c.count, midA = this.p.zero(), midB = this.q.zero();
         for (let i = 0; i < c.count; i++) {
-            const r = c.rows[i], point = found.points[i];
+            const r = c.points[i], point = found.points[i];
             r.place.local(b.axes, point.fromB);
             let impulse = 0, best = 0.0025;
             if (old) for (let k = 0; k < old.count; k++) {
-                const before = old.rows[k], distance = dist2(before.place, r.place);
+                const before = old.points[k], distance = dist2(before.place, r.place);
                 if (distance < best) { best = distance; impulse = before.impulse; }
             }
-            r.prepare(a, b, n, point.fromA, point.fromB, impulse);
-            r.gap = point.gap;
-            r.speed = speed(r, n, a, b);
-            r.total = 0;
+            const row = c.start + i * STRIDE;
+            prepareRow(data, row, a, b, n, point.fromA, point.fromB, impulse);
+            data[row + GAP] = point.gap;
+            data[row + TOTAL] = 0;
+            r.speed = n.x * (b.v.x - a.v.x) + n.y * (b.v.y - a.v.y) + n.z * (b.v.z - a.v.z)
+                + (b.w.x * data[row + BX] + b.w.y * data[row + BY] + b.w.z * data[row + BZ])
+                - (a.w.x * data[row + AX] + a.w.y * data[row + AY] + a.w.z * data[row + AZ]);
             midA.add(point.fromA, share);
             midB.add(point.fromB, share);
         }
         // One friction constraint at the middle of all points in the patch.
-        c.side.cross(n, n.y * n.y > 0.5 ? X : Y);
-        c.side.scale(c.side, 1 / length(c.side));
-        c.across.cross(c.side, n);
-        c.slide.prepare(a, b, c.side, midA, midB, old ? old.slide.impulse : 0);
-        c.slip.prepare(a, b, c.across, midA, midB, old ? old.slip.impulse : 0);
-        c.lever = 0;
-        for (let i = 0; i < c.count; i++) c.lever += sqrt(dist2(found.points[i].fromA, midA)) * share;
-        c.twistA.mul(a.inertia, n);
-        c.twistB.mul(b.inertia, n);
-        c.twistMass = 1 / (dot(n, c.twistA) + dot(n, c.twistB));
-        c.twist = old ? old.twist : 0;
+        const side = this.tmp.cross(n, n.y * n.y > 0.5 ? X : Y);
+        side.scale(side, 1 / length(side));
+        const across = this.extra.cross(side, n);
+        store(data, at + SIDE, side);
+        store(data, at + ACROSS, across);
+        prepareRow(data, c.end, a, b, side, midA, midB, old ? old.slide : 0);
+        prepareRow(data, c.end + STRIDE, a, b, across, midA, midB, old ? old.slip : 0);
+        let lever = 0;
+        for (let i = 0; i < c.count; i++) lever += sqrt(dist2(found.points[i].fromA, midA)) * share;
+        const twistA = this.tmp.mul(a.inertia, n), twistB = this.extra.mul(b.inertia, n);
+        store(data, at + TWIST_A, twistA);
+        store(data, at + TWIST_B, twistB);
+        data[at + LEVER] = lever;
+        data[at + TWIST_MASS] = 1 / (dot(n, twistA) + dot(n, twistB));
+        data[at + TWIST] = old ? old.twist : 0;
     }
 
-    warmStart() {
+    warmStart(m) {
         const { tmp, p } = this;
         for (let i = 0; i < this.rowCount; i++) {
-            const r = this.rows[i], j = r.j, a = j.a, b = j.b;
+            const r = this.rows[i], j = r.j, a = j.a.id * BODY, b = j.b.id * BODY;
             const twist = j.limp ? tmp.copy(j.twist).add(r.axis, -j.stop) : j.twist;
-            a.v.add(j.push, -a.perMass);
-            turn(a, p.cross(r.fromA, j.push).add(twist), -1);
-            b.v.add(j.push, b.perMass);
-            turn(b, p.cross(r.fromB, j.push).add(twist), 1);
+            add(m, a, j.push, -m[a + INV]);
+            turn(m, a, p.cross(r.fromA, j.push).add(twist), -1);
+            add(m, b, j.push, m[b + INV]);
+            turn(m, b, p.cross(r.fromB, j.push).add(twist), 1);
         }
-        for (let i = 0; i < this.count; i++) {
-            const c = this.contacts[i], a = c.a, b = c.b;
-            for (let k = 0; k < c.count; k++) push(c.rows[k], c.normal, a, b, c.rows[k].impulse);
-            push(c.slide, c.side, a, b, c.slide.impulse);
-            push(c.slip, c.across, a, b, c.slip.impulse);
-            a.w.add(c.twistA, -c.twist);
-            b.w.add(c.twistB, c.twist);
+        const data = this.contactData;
+        for (let i = 0, at = 0; i < this.count; i++) {
+            const a = data[at + A] | 0, b = data[at + B] | 0, end = data[at + END] | 0;
+            for (let j = at + HEADER; j < end; j += STRIDE) push(data, j, at + NORMAL, m, a, b, data[j + IMPULSE]);
+            push(data, end, at + SIDE, m, a, b, data[end + IMPULSE]);
+            push(data, end + STRIDE, at + ACROSS, m, a, b, data[end + STRIDE + IMPULSE]);
+            apply(m, a + W, data, at + TWIST_A, -data[at + TWIST]);
+            apply(m, b + W, data, at + TWIST_B, data[at + TWIST]);
+            at = end + 2 * STRIDE;
         }
     }
 
-    constraints(biased) {
+    constraints(m, biased) {
         const { p, q, tmp, extra } = this;
         for (let i = 0; i < this.rowCount; i++) {
-            const r = this.rows[i], j = r.j, a = j.a, b = j.b;
-            const turned = extra.sub(b.spin, a.spin);
+            const r = this.rows[i], j = r.j, a = j.a.id * BODY, b = j.b.id * BODY;
+            const turned = difference(m, a + SPIN, b + SPIN, extra);
             const spring = r.springy || biased ? r.spring : RIGID;
-            q.sub(b.w, a.w).add(tmp.copy(r.tilt).add(turned), spring.bias);
+            difference(m, a + W, b + W, q).add(tmp.copy(r.tilt).add(turned), spring.bias);
             p.mul(r.twistMass, q).scale(p, -spring.mass).add(j.twist, -spring.impulse);
             j.twist.add(p);
-            turn(a, p, -1);
-            turn(b, p, 1);
+            turn(m, a, p, -1);
+            turn(m, b, p, 1);
             if (j.limp) {
-                const room = r.room - dot(r.axis, turned), closing = dot(r.axis, q.sub(b.w, a.w));
+                const room = r.room - dot(r.axis, turned), closing = dot(r.axis, difference(m, a + W, b + W, q));
                 const s = room > 0 || !biased ? RIGID : r.hold;
                 const bias = room > 0 ? room * 360 : s.mass * room * s.bias;
                 const delta = max(j.stop + r.stopMass * (s.mass * closing - bias) - s.impulse * j.stop, 0) - j.stop;
                 j.stop += delta;
-                turn(a, r.axis, delta);
-                turn(b, r.axis, -delta);
+                turn(m, a, r.axis, delta);
+                turn(m, b, r.axis, -delta);
             }
             const s = biased ? r.hold : RIGID;
-            q.cross(b.w, r.fromB).add(b.v).add(tmp.cross(a.w, r.fromA).add(a.v), -1);
+            pointVelocity(m, b, r.fromB, q).add(pointVelocity(m, a, r.fromA, tmp), -1);
             if (biased) {
-                extra.cross(b.spin, r.fromB).add(b.move).add(r.gap).add(tmp.cross(a.spin, r.fromA).add(a.move), -1);
+                pointVelocity(m, b + MOVE, r.fromB, extra).add(r.gap).add(pointVelocity(m, a + MOVE, r.fromA, tmp), -1);
                 q.add(extra, s.bias);
             }
             p.mul(r.pushMass, q).scale(p, -s.mass).add(j.push, -s.impulse);
             j.push.add(p);
-            a.v.add(p, -a.perMass);
-            turn(a, tmp.cross(r.fromA, p), -1);
-            b.v.add(p, b.perMass);
-            turn(b, tmp.cross(r.fromB, p), 1);
+            add(m, a, p, -m[a + INV]);
+            turn(m, a, tmp.cross(r.fromA, p), -1);
+            add(m, b, p, m[b + INV]);
+            turn(m, b, tmp.cross(r.fromB, p), 1);
             if (!biased) {
                 r.pushTotal.add(j.push);
                 r.twistTotal.add(j.twist);
             }
         }
-        for (let i = 0; i < this.count; i++) solveContact(this.contacts[i], biased);
+        for (let i = 0, at = 0; i < this.count; i++) at = solveContact(at, this.contactData, m, biased);
     }
 
     solve(world) {
@@ -304,9 +368,19 @@ export class Solver {
             const row = this.rows[this.rowCount++] ??= new JointRow();
             row.prepare(j, this.off, this.tmp);
         }
+        // Rebuild motion from the awake bodies once per step. The ground
+        // owns record zero, with zero inverse mass and inverse inertia.
+        const needed = world.bodies.length * BODY;
+        if (this.motion.length < needed) this.motion = new Float64Array(needed * 2);
+        const m = this.motion;
         for (const b of awake) {
-            b.move.zero();
-            b.spin.zero();
+            const i = b.id * BODY, t = i + INERTIA, h = b.inertia;
+            store(m, i, b.v);
+            store(m, i + W, b.w);
+            m.fill(0, i + MOVE, i + INV);
+            m[i + INV] = b.perMass;
+            m[t] = h.xx; m[t + 1] = h.yy; m[t + 2] = h.zz;
+            m[t + 3] = h.xy; m[t + 4] = h.xz; m[t + 5] = h.yz;
             // The new contacts have copied all the warm-start data they need.
             while (b.firstTouch) {
                 const c = b.firstTouch;
@@ -315,23 +389,35 @@ export class Solver {
                 this.free = c;
             }
         }
+        const drag = 1 / (1 + 0.05 * SUB), angular = 1 / (1 + SUB);
         for (let k = 0; k < 6; k++) {
             for (const b of awake) {
-                b.v.scale(b.v, 1 / (1 + 0.05 * SUB));
-                b.w.scale(b.w, 1 / (1 + SUB));
-                b.v.y -= 10 * SUB;
-                const spin = dot(b.w, b.w);
-                if (spin > 47 * 47) b.w.scale(b.w, 47 / sqrt(spin));
+                const i = b.id * BODY;
+                m[i] *= drag; m[i + 1] *= drag; m[i + 2] *= drag;
+                m[i + 1] -= 10 * SUB;
+                const x = m[i + W] *= angular, y = m[i + W + 1] *= angular, z = m[i + W + 2] *= angular;
+                const spin = x * x + y * y + z * z;
+                if (spin > 47 * 47) {
+                    const scale = 47 / sqrt(spin);
+                    m[i + W] *= scale; m[i + W + 1] *= scale; m[i + W + 2] *= scale;
+                }
             }
-            this.warmStart();
-            this.constraints(true);
+            this.warmStart(m);
+            this.constraints(m, true);
             for (const b of awake) {
-                b.move.add(b.v, SUB);
-                b.spin.add(b.w, SUB);
+                const i = b.id * BODY;
+                for (let j = i; j < i + MOVE; j++) m[j + MOVE] += m[j] * SUB;
             }
-            this.constraints(false);
+            this.constraints(m, false);
         }
-        for (let i = 0; i < this.count; i++) if (this.contacts[i].bounce) bounce(this.contacts[i]);
+        for (let i = 0; i < this.count; i++) if (this.contacts[i].bounce) bounce(this.contacts[i], this.contactData, m);
+        for (const b of awake) {
+            const i = b.id * BODY;
+            read(m, i, b.v);
+            read(m, i + W, b.w);
+            read(m, i + MOVE, b.move);
+            read(m, i + SPIN, b.spin);
+        }
         this.finish(awake);
         this.checkJoints(world);
     }
@@ -348,18 +434,24 @@ export class Solver {
             const c = this.contacts[i], a = c.a, b = c.b;
             c.next = b.firstTouch;
             b.firstTouch = c;
+            const data = this.contactData;
+            c.twist = data[c.start - HEADER + TWIST];
+            c.slide = data[c.end + IMPULSE];
+            c.slip = data[c.end + STRIDE + IMPULSE];
             const share = 1 / c.count;
             let pressed = 0, fastest = 0, hardest = 0;
             p.zero();
             for (let k = 0; k < c.count; k++) {
-                const r = c.rows[k];
-                pressed += r.total;
+                const r = c.points[k], j = c.start + k * STRIDE;
+                r.impulse = data[j + IMPULSE];
+                const total = data[j + TOTAL];
+                pressed += total;
                 p.add(r.place, share);
-                if (r.total > 0 && r.speed < fastest) { fastest = r.speed; hardest = k; }
+                if (total > 0 && r.speed < fastest) { fastest = r.speed; hardest = k; }
             }
             if (fastest < -1) {
                 const m = this.meetings[this.meetingCount++] ??= { place: new Vec(), speed: 0, energy: 0, a: null, b: null };
-                m.place.world(b.axes, c.rows[hardest].place).add(b.at);
+                m.place.world(b.axes, c.points[hardest].place).add(b.at);
                 m.a = a; m.b = b; m.speed = -fastest;
             }
             const force = pressed * 60;

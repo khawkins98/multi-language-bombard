@@ -144,7 +144,7 @@ export class World {
 
     memory() {
         return this.cells.byteLength + this.cellParts.byteLength + this.links.byteLength + this.partners.byteLength +
-            this.rank.byteLength + this.seen.byteLength + this.parent.byteLength;
+            this.rank.byteLength + this.seen.byteLength + this.parent.byteLength + this.solver.memory();
     }
 
     add(at, turn, h, density, friction, strength, v = new Vec(), ball = false, bounce = 0) {

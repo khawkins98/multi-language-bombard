@@ -1,6 +1,6 @@
 // Checks bit-exact Wasm replays, independent JavaScript replays and the rules in
 // ../CONTRACT.md one at a time. Usage: node tools/conformance.mjs
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { Worker, isMainThread, parentPort } from "node:worker_threads";
 import { LEVELS, NAMES, PARTS, WASM, PHASE, SHOTS, SOUNDS, THING, loadGame, loadGraphics, loadPhysics } from "../web/load.js";
@@ -511,6 +511,22 @@ async function world({ physics: choice }) {
     check(Math.abs(place(9, 11)[1] - 9.5) < 0.1, "a pile of ten blocks stands");
     check(x.phys_awake(h) === 0, "and then sleeps");
 
+    // Sleeping contacts must keep their impulses even when other contacts
+    // reuse the solver's working storage and force it to grow.
+    function wakePile(extra) {
+        x.phys_reset(h);
+        for (let i = 0; i < 4; i++) box([0, i + 0.5, 0], [0.5, 0.5, 0.5]);
+        for (let i = 0; i < 150; i++) x.phys_step(h);
+        if (x.phys_awake(h)) throw new Error("test pile did not sleep");
+        for (let i = 0; i < extra; i++) box([5 + i, 0.25, 0], [0.25, 0.25, 0.25]);
+        for (let i = 0; i < 60; i++) x.phys_step(h);
+        x.phys_ball(h, 0, 3.5, 2, 0, 0, -20, 0.2, 7000, 0);
+        for (let i = 0; i < 12; i++) x.phys_step(h);
+        return place(3, 5 + extra);
+    }
+    const alone = wakePile(0), crowded = wakePile(64);
+    check(alone[2] < -0.01 && alone.every((v, i) => v === crowded[i]), "a sleeping pile wakes identically after unrelated contacts");
+
     x.phys_reset(h);
     box([0, 1, 0], [1, 1, 0.5]);
     const point = new Float32Array(3);
@@ -875,6 +891,14 @@ if (!isMainThread) {
         await worker.terminate();
     };
     await Promise.all(Array.from({ length: Math.ceil(availableParallelism() / 2) }, work));
+
+    // JS replays can differ from Wasm. Save them in script order so a change
+    // in the solver can be checked against the previous JS implementation.
+    if (process.env.JS_TRACES && !jobs.some(j => j.error)) {
+        const traces = jobs.filter(j => j.check === "trace" && (j.game === "js" || j.physics === "js"));
+        const lines = traces.map(j => JSON.stringify([j.game, j.physics, j.play, j.result]));
+        await writeFile(process.env.JS_TRACES, lines.join("\n") + "\n");
+    }
 
     if (process.env.TIMES) for (const j of [...new Set(jobs)].sort((a, b) => b.seconds - a.seconds).slice(0, 12)) console.log(`${j.seconds.toFixed(1)} s  ${j.check} ${j.game ?? ""} ${j.physics ?? ""} ${j.play ?? j.level ?? ""}`);
     let failures = 0;

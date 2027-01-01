@@ -297,6 +297,11 @@ Blood, C++, Rust and Zig use one scalar soft-constraint solver, so that they agr
 bit. Every joint and contact is a stiff, damped spring solved sequentially with warm
 starting across **6 substeps** per 1/60 s step (`kSub = 1 / 360`, `kPerSub = 360`).
 
+JavaScript follows the same order of contacts, joints and substeps using
+double precision internally. Changing how a solver stores its working data
+must preserve its own replay results, including the impulses carried between
+steps. Keep the same single-precision reports at the module boundaries.
+
 Given frequency `hertz` and damping ratio `damping`, the softness parameters are computed
 in f32 as:
 
