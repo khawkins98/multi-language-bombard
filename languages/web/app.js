@@ -679,7 +679,6 @@ const cards = LEVELS.map((name, i) => {
         level = i;
         showLevel();
         start();
-        $("view").focus();
     });
     return card;
 });
@@ -703,6 +702,8 @@ $("level").addEventListener("click", () => {
     scenarios.scrollTop = 0;
 });
 $("resume").addEventListener("click", () => scenarios.close());
+// Keep arrows and Space in the game after Resume, Escape or any card.
+scenarios.addEventListener("close", () => $("view").focus());
 $("restart").addEventListener("click", () => { if (ready()) start(); });
 $("again").addEventListener("click", () => { if (ready()) again(); });
 $("endless").addEventListener("change", (e) => {
