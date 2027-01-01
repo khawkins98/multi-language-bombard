@@ -27,8 +27,11 @@ export fn game_draw(h: u64, stress: u32) void {
 export fn game_turn(h: u64, dx: f32, dy: f32) void {
     game(h).turn(dx, dy);
 }
-export fn game_move(h: u64, forward: f32, right: f32) void {
-    game(h).move(forward, right);
+export fn game_jump(h: u64, toggle: u32) void {
+    game(h).jump(toggle != 0);
+}
+export fn game_move(h: u64, forward: f32, right: f32, up: f32) void {
+    game(h).move(forward, right, up);
 }
 export fn game_aim_at(h: u64, x: f32, y: f32, z: f32) void {
     game(h).aimAt(vec(x, y, z));
@@ -73,6 +76,7 @@ export fn game_read(h: u64, what: u32) f32 {
         17 => g.eye.z,
         18 => g.yaw,
         19 => g.pitch,
+        20 => if (g.flying) 1 else 0,
         else => 0,
     };
 }

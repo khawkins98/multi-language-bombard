@@ -14,7 +14,8 @@ fn thing(at: math.Vec3, q: math.Quat, half: math.Vec3, shade: f32, ball: bool, l
 
 fn cannon(g: *const Game, out: *[5]io.Thing) void {
     const d = g.direction();
-    const base = g.base().sub(d.mul(g.kick * 0.5));
+    const mount = g.base();
+    const base = mount.sub(d.mul(g.kick * 0.5));
     const cy = cos(-g.yaw * 0.5);
     const sy = sin(-g.yaw * 0.5);
     const cp = cos(g.pitch * 0.5);
@@ -29,7 +30,7 @@ fn cannon(g: *const Game, out: *[5]io.Thing) void {
     out[1] = thing(mid, q45, barrel, 0.22, false, .metal);
     out[2] = thing(base.add(d.mul(-0.3)), q, v(0.24, 0.24, 0.24), 0.2, true, .shot);
     const side = v(cos(g.yaw), 0, sin(g.yaw)).mul(0.45);
-    const axle = v(base.x + d.x * 0.5, 0.6, base.z + d.z * 0.5);
+    const axle = v(base.x + d.x * 0.5, mount.y - 0.5, base.z + d.z * 0.5);
     const upright = quat(0, sy, 0, cy);
     const wheel = v(0.08, 0.6, 0.6);
     out[3] = thing(axle.add(side), upright, wheel, 0.4, true, .shot);
@@ -52,6 +53,7 @@ pub fn draw(g: *Game, show_stress: bool) void {
         n += 1;
     }
     const eye = v(g.eye.x - sin(g.yaw) * (g.kick * 0.12), g.eye.y + g.kick * 0.04, g.eye.z + cos(g.yaw) * (g.kick * 0.12));
-    const target = g.flight(23.5 / (g.picked.spec().speed * cos(g.pitch)));
-    io.gfx_frame(things.ptr, n, &.{ .eye = eye, .direction = target.sub(eye).unit() });
+    const look = g.pitch - 0.1;
+    const c = cos(look);
+    io.gfx_frame(things.ptr, n, &.{ .eye = eye, .direction = v(sin(g.yaw) * c, sin(look), -cos(g.yaw) * c) });
 }

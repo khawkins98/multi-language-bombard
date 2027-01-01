@@ -5,9 +5,6 @@ use crate::phys;
 use crate::rules::{Game, Material};
 use math::{Quat, cos, sin, v3};
 
-/// The camera looks at where a shot is after this much flat distance.
-const LOOK_RANGE: f32 = 23.5;
-
 #[derive(Default)]
 pub struct DrawingList {
     things: Vec<Thing>,
@@ -18,7 +15,8 @@ impl DrawingList {
     /// Two boxes make an eight-sided barrel, with a breech and two wheels.
     fn put_cannon(&mut self, game: &Game) {
         let d = game.aim_dir();
-        let base = game.barrel_base() - d * (game.kick * 0.5);
+        let mount = game.barrel_base();
+        let base = mount - d * (game.kick * 0.5);
         let (cy, sy) = (cos(-game.yaw * 0.5), sin(-game.yaw * 0.5));
         let (cp, sp) = (cos(game.pitch * 0.5), sin(game.pitch * 0.5));
         let q = Quat { x: cy * sp, y: sy * cp, z: -sy * sp, w: cy * cp };
@@ -30,7 +28,7 @@ impl DrawingList {
         self.things.push(Thing::new(mid, q45, barrel, 0.22, Shape::Box, Look::Metal));
         self.things.push(Thing::new(base + d * -0.3, q, v3(0.24, 0.24, 0.24), 0.2, Shape::Ball, Look::Shot));
         let side = v3(cos(game.yaw), 0.0, sin(game.yaw)) * 0.45;
-        let axle = v3(base.x + d.x * 0.5, 0.6, base.z + d.z * 0.5);
+        let axle = v3(base.x + d.x * 0.5, mount.y - 0.5, base.z + d.z * 0.5);
         let upright = Quat { x: 0.0, y: sy, z: 0.0, w: cy };
         for at in [axle + side, axle - side] {
             self.things.push(Thing::new(at, upright, v3(0.08, 0.6, 0.6), 0.4, Shape::Ball, Look::Shot));
@@ -61,7 +59,9 @@ impl DrawingList {
             game.eye.y + game.kick * 0.04,
             game.eye.z + cos(game.yaw) * (game.kick * 0.12),
         );
-        let target = game.flight(LOOK_RANGE / (game.picked.spec().speed * cos(game.pitch)));
-        page::frame(&self.things, &Camera { eye, direction: (target - eye).unit() });
+        let look = game.pitch - 0.1;
+        let c = cos(look);
+        let direction = v3(sin(game.yaw) * c, sin(look), -cos(game.yaw) * c);
+        page::frame(&self.things, &Camera { eye, direction });
     }
 }

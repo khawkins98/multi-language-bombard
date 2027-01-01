@@ -29,13 +29,25 @@ const WASD_PLAY = {
         [230, 1, [1.5, 1.3, 2]],
     ],
 };
+const FLIGHT_PLAY = {
+    name: "jump, fly, fire down and land",
+    level: 0,
+    steps: 300,
+    input(game, tick) {
+        if (tick === 150) game.jump();
+        if (tick === 160 || tick === 210) game.jump(true);
+        if (tick >= 160 && tick < 200) game.move(0.5, 0, 1);
+        if (tick === 175) game.turn(0.15, -1.2);
+    },
+    shots: [[200, 0, [0, 1, 2]]],
+};
 const FORTS = [
     { level: 7, parts: 566, shots: 10, target: [4, 1, 9.8] },
     { level: 8, parts: 453, shots: 6, target: [0, 1, 4.3] },
     { level: 9, parts: 761, shots: 8, target: [-7, 1, 7] },
     { level: 10, parts: 433, shots: 12, target: [6, 1, 8] },
 ];
-const ALL_PLAYS = [...PLAYS, WASD_PLAY, ...FORTS.map(({ level, target }) => ({
+const ALL_PLAYS = [...PLAYS, WASD_PLAY, FLIGHT_PLAY, ...FORTS.map(({ level, target }) => ({
     name: LEVELS[level], level, steps: 320, shots: [[160, 0, target], [225, 1, target]],
 }))];
 const files = {};
@@ -138,6 +150,7 @@ async function trace({ game: language, physics, graphics, play: index }) {
     game.start(play.level);
     const hashes = [];
     for (let i = 0; i < play.steps; i++) {
+        play.input?.(game, i);
         if (play.moves) {
             for (const [at, forward, right, dx, dy] of play.moves) {
                 if (at === i) {
@@ -237,7 +250,12 @@ async function rules({ game: language }) {
 
     // WASD movement, yaw wrapping, clamping, game_start reset, game_read[15..19], and firing from a moved position.
     let drawn = null, drawnCount = 0;
-    const capture = { frame: (things, count) => { drawn = Float32Array.from(things); drawnCount = count; } };
+    let view;
+    const capture = { frame(things, count, eye, direction) {
+        drawn = Float32Array.from(things);
+        drawnCount = count;
+        view = [...direction];
+    } };
     const sounds = [];
     const mover = await newGame(language, "cpp", capture, (sound, energy, x, y, z) => sounds.push({ sound, energy, x, y, z }));
     mover.start(0);
@@ -265,7 +283,7 @@ async function rules({ game: language }) {
     check(
         wrappedPos >= -3.1415928 && wrappedPos <= 3.1415928 && wrappedPos < 0
         && wrappedNeg >= -3.1415928 && wrappedNeg <= 3.1415928 && wrappedNeg > 0
-        && near(clampedPitchHi, 0.75) && near(clampedPitchLo, -0.08),
+        && near(clampedPitchHi, 1.52) && near(clampedPitchLo, -1.42),
         "game_turn wraps yaw into [-pi, pi] and clamps pitch",
     );
     mover.start(0);
@@ -317,6 +335,41 @@ async function rules({ game: language }) {
         && drawn[6 * THING + 19] === 0 && drawn[6 * THING + 20] === firstPartDmg,
         "game_draw emits (-1..-1, 0, damage) on live parts when stress is off",
     );
+
+    mover.start(0);
+    settle(mover);
+    mover.jump();
+    step(mover, 20);
+    const top = mover.read("eyeY");
+    mover.jump();
+    step(mover, 30);
+    check(top > 3.7 && mover.read("eyeY") === 2.5 && !mover.read("flying"), "jump lands and cannot be repeated in midair");
+    mover.jump();
+    step(mover, 5);
+    mover.jump(true);
+    const hover = mover.read("eyeY");
+    step(mover, 10);
+    check(mover.read("flying") === 1 && mover.read("eyeY") === hover, "flight cancels jump velocity and hovers");
+    mover.move(0, 0, -1);
+    check(near(mover.read("eyeY"), hover - 0.2), "flight can descend in place");
+    for (let i = 0; i < 300; i++) mover.move(0, 0, 1);
+    mover.turn(0, -2);
+    mover.draw({});
+    const down = view[1];
+    mover.pick(1);
+    mover.draw({});
+    check(mover.read("eyeY") === 60 && down < -0.99 && down === view[1] && drawn[4 * THING + 1] > 55,
+        "flight has a ceiling, carries the wheels and looks down steadily across shot types");
+    mover.jump(true);
+    step(mover, 160);
+    check(!mover.read("flying") && mover.read("eyeY") === 2.5, "leaving flight falls to the ground");
+    const launched = mover.fire();
+    mover.draw({});
+    check(launched && near(drawn[(drawnCount - 1) * THING + 1], 0.8), "steep shots start above the ground");
+    mover.jump(true);
+    mover.move(1, 0, 1);
+    mover.start(0);
+    check(!mover.read("flying") && mover.read("eyeY") === 2.5, "restart resets flight");
 
     // Timber beam splitting and Sound::Snap on Footbridge boulder impact.
     sounds.length = 0;

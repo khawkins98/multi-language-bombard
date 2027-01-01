@@ -99,6 +99,8 @@ pub struct Game {
     yaw: f32 = 0.0
     pitch: f32 = 0.06
     kick: f32 = 0.0
+    flying: bool = false
+    vertical_speed: f32 = 0.0
     ring: Vec3 = Vec3 {}
 }
 
@@ -152,10 +154,17 @@ pub fn Game.aim_dir(g: Game) -> Vec3 {
 }
 
 pub fn Game.barrel_base(g: Game) -> Vec3 {
-    v3(g.eye.x + sin(g.yaw) * 2.4, g.eye.y - 1.4, g.eye.z - cos(g.yaw) * 2.4)
+    let tilt = std.f32.min(g.pitch + 0.08, 0.0)
+    let ahead = 2.4 * cos(tilt) + 1.4 * sin(tilt)
+    let rise = 2.4 * sin(tilt) - 1.4 * cos(tilt)
+    v3(g.eye.x + sin(g.yaw) * ahead, g.eye.y + rise, g.eye.z - cos(g.yaw) * ahead)
 }
 
-priv fn Game.muzzle(g: Game) -> Vec3 { g.barrel_base().plus(g.aim_dir().times(2.2)) }
+priv fn Game.muzzle(g: Game) -> Vec3 {
+    let tip = g.barrel_base().plus(g.aim_dir().times(2.2))
+    if tip.y >= 0.8 { return tip }
+    g.eye.plus(tip.minus(g.eye).times((g.eye.y - 0.8) / (g.eye.y - tip.y)))
+}
 
 /// Where a shot is after a time in flight, if nothing gets in the way.
 pub fn Game.flight(g: Game, time: f32) -> Vec3 {
@@ -179,13 +188,25 @@ pub fn Game.turn(mut g: Game, dx: f32, dy: f32) needs { Phys } {
     while yaw > 3.1415927 { yaw -= 6.2831853 }
     while yaw < -3.1415927 { yaw += 6.2831853 }
     g.yaw = yaw
-    g.pitch = std.f32.clamp(g.pitch + dy, -0.08, 0.75)
+    g.pitch = std.f32.clamp(g.pitch + dy, -1.42, 1.52)
     g.move_ring()
 }
 
-pub fn Game.move_player(mut g: Game, forward: f32, right: f32) needs { Phys } {
+pub fn Game.jump(mut g: Game, toggle_flight: bool) {
+    if toggle_flight {
+        g.flying = !g.flying
+        g.vertical_speed = 0.0
+    } else if !g.flying && g.eye.y == EYE.y {
+        g.vertical_speed = 7.0
+    }
+}
+
+pub fn Game.move_player(mut g: Game, forward: f32, right: f32, up: f32) needs { Phys } {
+    if g.flying {
+        g.eye.y = std.f32.clamp(g.eye.y + std.f32.clamp(up, -1.0, 1.0) * MOVE_STEP, EYE.y, MOVE_LIMIT)
+    }
     let len_sq = forward * forward + right * right
-    if len_sq == 0.0 { return }
+    if len_sq == 0.0 && (!g.flying || up == 0.0) { return }
     let scale: f32 = if len_sq > 1.0 { 1.0 / len_sq.sqrt() } else { 1.0 }
     let step = MOVE_STEP * scale
     let f = forward * step
@@ -489,6 +510,11 @@ pub fn Game.tick(mut g: Game) needs { Phys, Speaker } {
     g.take_crushed()
     g.burn_fuses()
     g.read_poses()
+    if !g.flying && (g.vertical_speed != 0.0 || g.eye.y > EYE.y) {
+        g.vertical_speed -= 0.3
+        g.eye.y = std.f32.max(EYE.y, g.eye.y + g.vertical_speed / 60.0)
+        if g.eye.y == EYE.y { g.vertical_speed = 0.0 }
+    }
     g.kick *= 0.88
     if g.reload > 0 { g.reload -= 1 }
     let total = g.standing()

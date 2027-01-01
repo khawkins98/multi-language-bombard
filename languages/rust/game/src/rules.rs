@@ -146,6 +146,8 @@ pub struct Game {
     pub yaw: f32,
     pub pitch: f32,
     pub kick: f32,
+    pub flying: bool,
+    vertical_speed: f32,
     pub ring: Vec3,
 }
 
@@ -214,11 +216,18 @@ impl Game {
     }
 
     pub fn barrel_base(&self) -> Vec3 {
-        v3(self.eye.x + sin(self.yaw) * 2.4, self.eye.y - 1.4, self.eye.z - cos(self.yaw) * 2.4)
+        let tilt = (self.pitch + 0.08).min(0.0);
+        let ahead = 2.4 * cos(tilt) + 1.4 * sin(tilt);
+        let rise = 2.4 * sin(tilt) - 1.4 * cos(tilt);
+        v3(self.eye.x + sin(self.yaw) * ahead, self.eye.y + rise, self.eye.z - cos(self.yaw) * ahead)
     }
 
     fn muzzle(&self) -> Vec3 {
-        self.barrel_base() + self.aim_dir() * 2.2
+        let end = self.barrel_base() + self.aim_dir() * 2.2;
+        if end.y >= 0.8 {
+            return end;
+        }
+        self.eye + (end - self.eye) * ((self.eye.y - 0.8) / (self.eye.y - end.y))
     }
 
     /// Where a shot is after a time in flight, if nothing gets in the way.
@@ -249,13 +258,25 @@ impl Game {
         while self.yaw < -std::f32::consts::PI {
             self.yaw += std::f32::consts::TAU;
         }
-        self.pitch = (self.pitch + dy).clamp(-0.08, 0.75);
+        self.pitch = (self.pitch + dy).clamp(-1.42, 1.52);
         self.move_ring();
     }
 
-    pub fn move_by(&mut self, forward: f32, right: f32) {
+    pub fn jump(&mut self, toggle_flight: bool) {
+        if toggle_flight {
+            self.flying = !self.flying;
+            self.vertical_speed = 0.0;
+        } else if !self.flying && self.eye.y == EYE.y {
+            self.vertical_speed = 7.0;
+        }
+    }
+
+    pub fn move_by(&mut self, forward: f32, right: f32, up: f32) {
+        if self.flying {
+            self.eye.y = (self.eye.y + up.clamp(-1.0, 1.0) * MOVE_STEP).clamp(EYE.y, MOVE_LIMIT);
+        }
         let len_sq = forward * forward + right * right;
-        if len_sq == 0.0 {
+        if len_sq == 0.0 && (!self.flying || up == 0.0) {
             return;
         }
         let scale = if len_sq > 1.0 { 1.0 / len_sq.sqrt() } else { 1.0 };
@@ -581,6 +602,13 @@ impl Game {
         self.take_crushed();
         self.burn_fuses();
         self.read_poses();
+        if !self.flying && (self.vertical_speed != 0.0 || self.eye.y > EYE.y) {
+            self.vertical_speed -= 0.3;
+            self.eye.y = (self.eye.y + self.vertical_speed / 60.0).max(EYE.y);
+            if self.eye.y == EYE.y {
+                self.vertical_speed = 0.0;
+            }
+        }
         self.kick *= 0.88;
         self.reload = self.reload.saturating_sub(1);
         let total = self.standing();

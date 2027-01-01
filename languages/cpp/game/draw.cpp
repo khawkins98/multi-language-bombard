@@ -5,9 +5,6 @@
 
 namespace {
 
-// The camera looks at where a shot is after this much flat distance.
-constexpr float kLookRange = 23.5f;
-
 constexpr Stress kNoFaceStress{{kNoStress, kNoStress, kNoStress}, {kNoStress, kNoStress, kNoStress}, 0.0f, 0.0f};
 
 Thing thing(Vec3 at, Quat turn, Vec3 half, float shade, Shape shape, Look look, Stress stress = kNoFaceStress) {
@@ -20,7 +17,8 @@ Thing thing(Vec3 at, Quat turn, Vec3 half, float shade, Shape shape, Look look, 
 void DrawingList::put_cannon(const Game& game) {
     const float yaw = game.yaw, pitch = game.pitch;
     const Vec3 d = game.aim_dir();
-    const Vec3 base = game.barrel_base() - d * (game.kick * 0.5f);
+    const Vec3 mount = game.barrel_base();
+    const Vec3 base = mount - d * (game.kick * 0.5f);
     const float cy = cosine(-yaw * 0.5f), sy = sine(-yaw * 0.5f);
     const float cp = cosine(pitch * 0.5f), sp = sine(pitch * 0.5f);
     const Quat q{cy * sp, sy * cp, -sy * sp, cy * cp};
@@ -33,7 +31,7 @@ void DrawingList::put_cannon(const Game& game) {
     things_.push_back(thing(mid, q45, barrel, 0.22f, Shape::Box, Look::Metal));
     things_.push_back(thing(base + d * -0.3f, q, {0.24f, 0.24f, 0.24f}, 0.2f, Shape::Ball, Look::Shot));
     const Vec3 side = Vec3{cosine(yaw), 0, sine(yaw)} * 0.45f;
-    const Vec3 axle{base.x + d.x * 0.5f, 0.6f, base.z + d.z * 0.5f};
+    const Vec3 axle{base.x + d.x * 0.5f, mount.y - 0.5f, base.z + d.z * 0.5f};
     const Quat upright{0, sy, 0, cy};
     constexpr Vec3 wheel{0.08f, 0.6f, 0.6f};
     things_.push_back(thing(axle + side, upright, wheel, 0.4f, Shape::Ball, Look::Shot));
@@ -57,7 +55,7 @@ void DrawingList::draw(const Game& game, bool show_stress) {
         game.eye.y + game.kick * 0.04f,
         game.eye.z + cosine(game.yaw) * (game.kick * 0.12f),
     };
-    const Vec3 target = game.flight(kLookRange / (spec(game.picked).speed * cosine(game.pitch)));
-    const Camera camera{cam_eye, unit(target - cam_eye)};
+    const float look = game.pitch - 0.1f, c = cosine(look);
+    const Camera camera{cam_eye, {sine(game.yaw) * c, sine(look), -cosine(game.yaw) * c}};
     gfx_frame(things_.data(), things_.size(), &camera);
 }

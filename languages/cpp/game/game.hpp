@@ -73,12 +73,15 @@ struct Game {
     float yaw = 0;
     float pitch = 0.06f;
     float kick = 0;
+    float vertical_speed = 0;
+    bool flying = false;
     Vec3 ring{};
 
     void start(Level level, bool free);
     void tick();
     void turn(float dx, float dy);
-    void move(float forward, float right);
+    void jump(bool toggle_flight);
+    void move(float forward, float right, float up);
     void aim_at(Vec3 target);
     void pick(ShotKind kind);
     bool fire();

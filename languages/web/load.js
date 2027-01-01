@@ -19,7 +19,7 @@ export const SHOTS = ["Iron ball", "Boulder", "Bomb", "Bouncy ball", "Grapeshot"
 export const SOUNDS = ["fire", "timber", "stone", "ground", "bounce", "snap", "crack", "blast", "glass"];
 export const PHASE = { settling: 0, playing: 1, ending: 2, finished: 3 };
 export const THING = 21;
-const READ = ["phase", "score", "stars", "shots", "bombs", "reload", "parts", "moving", "broken", "cracked", "ringX", "ringY", "ringZ", "dummies", "down", "eyeX", "eyeY", "eyeZ", "yaw", "pitch"];
+const READ = ["phase", "score", "stars", "shots", "bombs", "reload", "parts", "moving", "broken", "cracked", "ringX", "ringY", "ringZ", "dummies", "down", "eyeX", "eyeY", "eyeZ", "yaw", "pitch", "flying"];
 
 /** Starts a module from its bytes or a compiled WebAssembly.Module. `imports` receives a function that reads its memory as floats. */
 export async function open(wasm, imports) {
@@ -89,7 +89,8 @@ export async function loadGame(wasm, physics, graphics, play = () => {}) {
         },
         drawWith: (other) => (seat.graphics = other),
         turn: (dx, dy) => x.game_turn(h, dx, dy),
-        move: (f, r) => x.game_move(h, f, r),
+        jump: (toggle = false) => x.game_jump(h, toggle ? 1 : 0),
+        move: (f, r, up = 0) => x.game_move(h, f, r, up),
         aimAt: (px, py, pz) => x.game_aim_at(h, px, py, pz),
         pick: (shot) => x.game_pick(h, shot),
         fire: () => x.game_fire(h) !== 0,

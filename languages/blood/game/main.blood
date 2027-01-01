@@ -26,9 +26,14 @@ pub fn game_turn(h: u64, dx: f32, dy: f32) needs { Phys } {
     std.hot.with_box_mut<App, ()>(h) { mut a => a.game.turn(dx, dy) }
 }
 
+@export("game_jump")
+pub fn game_jump(h: u64, toggle: i32) {
+    std.hot.with_box_mut<App, ()>(h) { mut a => a.game.jump(toggle != 0) }
+}
+
 @export("game_move")
-pub fn game_move(h: u64, forward: f32, right: f32) needs { Phys } {
-    std.hot.with_box_mut<App, ()>(h) { mut a => a.game.move_player(forward, right) }
+pub fn game_move(h: u64, forward: f32, right: f32, up: f32) needs { Phys } {
+    std.hot.with_box_mut<App, ()>(h) { mut a => a.game.move_player(forward, right, up) }
 }
 
 @export("game_aim_at")
@@ -74,6 +79,7 @@ priv fn App.read(a: App, what: i32) -> f32 needs { Phys } {
         17 => g.eye.z
         18 => g.yaw
         19 => g.pitch
+        20 => if g.flying { 1.0 } else { 0.0 }
         _ => 0.0
     }
 }

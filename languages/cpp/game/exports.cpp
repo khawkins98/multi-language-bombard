@@ -51,7 +51,8 @@ EXPORT(game_draw) void game_draw(std::uint64_t h, int stress) { app(h).drawing.d
 
 EXPORT(game_turn) void game_turn(std::uint64_t h, float dx, float dy) { app(h).game.turn(dx, dy); }
 
-EXPORT(game_move) void game_move(std::uint64_t h, float forward, float right) { app(h).game.move(forward, right); }
+EXPORT(game_jump) void game_jump(std::uint64_t h, int toggle) { app(h).game.jump(toggle != 0); }
+EXPORT(game_move) void game_move(std::uint64_t h, float forward, float right, float up) { app(h).game.move(forward, right, up); }
 
 EXPORT(game_aim_at) void game_aim_at(std::uint64_t h, float x, float y, float z) { app(h).game.aim_at({x, y, z}); }
 
@@ -82,6 +83,7 @@ EXPORT(game_read) float game_read(std::uint64_t h, int what) {
         case 17: return game.eye.z;
         case 18: return game.yaw;
         case 19: return game.pitch;
+        case 20: return game.flying ? 1 : 0;
         default: return 0;
     }
 }

@@ -33,7 +33,8 @@ mutable globals across instances, so 1 to 4 independent stacks can run side by s
 | `game_rules(h)` | One tick of the rules below. Call it after each `phys_step` |
 | `game_draw(h, stress)` | Lists what is in view and calls `gfx_frame` once. Changes nothing in the game |
 | `game_turn(h, dx, dy)` | Turns the cannon, in radians |
-| `game_move(h, forward, right)` | Moves the cannon and camera for one tick along the ground plane |
+| `game_move(h, forward, right, up)` | Moves horizontally and, in flight, vertically for one tick |
+| `game_jump(h, toggle_flight)` | Jumps from the ground or toggles flight |
 | `game_aim_at(h, x, y, z)` | Aims from the current position so that the shot passes through a point |
 | `game_pick(h, shot)` | Chooses what to fire |
 | `game_fire(h) -> i32` | 1 if a shot left the cannon |
@@ -63,6 +64,7 @@ mutable globals across instances, so 1 to 4 independent stacks can run side by s
 | 17 | `eyeZ` | Camera / player z |
 | 18 | `yaw` | Cannon yaw in radians |
 | 19 | `pitch` | Cannon pitch in radians |
+| 20 | `flying` | 1 while hovering or flying, 0 while walking, jumping or falling |
 
 Any other index returns `0`.
 
@@ -101,15 +103,21 @@ When `stress == 0`, every live part sends `(-1, -1, -1)` for `stress_neg` and
 ### Camera and player movement
 
 - **Initial state.** `game_start` resets `eye` to `(0, 2.5, 30)`, `yaw` to `0`, `pitch` to
-  `0.06`, and `kick` to `0`.
+  `0.06`, and `kick` to `0`. Flight is off and vertical velocity is zero.
 - **Turning (`game_turn(h, dx, dy)`).** Adds `dx` to `yaw`, then wraps `yaw` into
   `[-3.1415927, 3.1415927]` by subtracting `6.2831853` while `yaw > 3.1415927` and adding
   `6.2831853` while `yaw < -3.1415927`. Adds `dy` to `pitch` and clamps `pitch` to
-  `[-0.08, 0.75]`. Recomputes the landing ring.
-- **Moving (`game_move(h, forward, right)`).** Works in any phase. Moves `eye` across the
-  ground plane (`eye.y` stays `2.5`) at `12 m/s`, which is `0.2 m` per 1/60 s tick at full
-  input. Exact f32 order:
-  1. `len_sq = forward * forward + right * right`. If `len_sq == 0`, return without moving.
+  `[-1.42, 1.52]`. Recomputes the landing ring.
+- **Jumping and flying.** `game_jump(h, 0)` gives a grounded player an upward velocity
+  of 7 m/s. A second press within 300 ms sends `game_jump(h, 1)` instead. This toggles
+  flight and clears vertical velocity. In flight the player hovers between moves.
+  Otherwise each rules tick subtracts `18 / 60` from velocity, adds `velocity / 60` to
+  `eye.y`, and stops at the ground (`eye.y = 2.5`). As with horizontal movement, the
+  cannon passes through scenery without displacing it.
+- **Moving (`game_move(h, forward, right, up)`).** Works in any phase. In flight first
+  set `eye.y = clamp(eye.y + clamp(up, -1, 1) * 0.2, 2.5, 60)`. The horizontal speed
+  at full input is 12 m/s. The page uses half speed for walking. Exact f32 order:
+  1. `len_sq = forward * forward + right * right`. If zero, skip to step 7.
   2. `scale = len_sq > 1.0 ? 1.0 / sqrt(len_sq) : 1.0`.
   3. `step = 0.2 * scale`, `f = forward * step`, `r = right * step`.
   4. `sy = sine(yaw)`, `cy = cosine(yaw)`.
@@ -118,8 +126,11 @@ When `stress == 0`, every live part sends `(-1, -1, -1)` for `stress_neg` and
   7. Recompute the landing ring.
 - **Aiming and firing from `eye`.**
   - `aim_dir = (sine(yaw) * cosine(pitch), sine(pitch), -cosine(yaw) * cosine(pitch))`.
-  - `barrel_base = (eye.x + sine(yaw) * 2.4, eye.y - 1.4, eye.z - cosine(yaw) * 2.4)`.
-  - `muzzle = barrel_base + aim_dir * 2.2`.
+  - The barrel base is 2.4 m forward and 1.4 m below the eye. For downward shots
+    rotate that offset in the vertical plane by `min(pitch + 0.08, 0)` so the barrel
+    stays below the sight. Wheel centres are 0.5 m below the base before recoil.
+  - `muzzle = barrel_base + aim_dir * 2.2`. If this falls below 0.8 m, shorten
+    the line from the eye to the muzzle to end at that height before tracing or firing.
   - `game_aim_at(h, x, y, z)` sets `yaw = arctangent(x - eye.x, eye.z - z)`, refines
     `pitch` four times from `muzzle`, and recomputes the landing ring.
   - `game_fire` launches from `muzzle` along `aim_dir` using the current `eye`, `yaw` and
@@ -127,7 +138,7 @@ When `stress == 0`, every live part sends `(-1, -1, -1)` for `stress_neg` and
 - **Camera and cannon rendering.** `game_draw` places the cannon around `barrel_base`
   using `yaw`, `pitch` and `kick`, and places the camera at
   `cam_eye = (eye.x - sine(yaw) * (kick * 0.12), eye.y + kick * 0.04, eye.z + cosine(yaw) * (kick * 0.12))`,
-  looking at `unit(flight(23.5 / (speed * cosine(pitch))) - cam_eye)`.
+  looking along `yaw` at `pitch - 0.1` radians. Changing ammunition leaves the view steady.
 
 ### Levels
 
