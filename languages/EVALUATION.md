@@ -160,7 +160,9 @@ predict how much time that change would save.
 Headless Chromium 159 with software WebGL ran Zig and JavaScript together on
 Cottage, switched a Zig game to JavaScript physics in **Custom**, and fired and
 replayed a shot in four panes. **Compare** displayed downloads for all five.
-A 390 × 844 viewport checked the narrow layout. No physical phone, Safari or
+After fixing overlapping landscape controls, we checked the centre of each
+visible button and selector in single and split view at nine viewport sizes,
+including 320 × 568, 568 × 320 and 844 × 390. No physical phone, Safari or
 Firefox measurements were taken for this run.
 
 ## Original evaluation of Blood, C++23 and Rust
@@ -399,7 +401,9 @@ On each target phone and desktop browser (recording device model, OS version and
 
 1. Open the printed URL and confirm zero console errors and zero WebGL warnings.
 2. Click **Compare**, then **Time them on this device**, and record the table.
-3. Select **Small manor**, click **Replay**, and compare frame rate across all five language presets (both with and without **Stress** checked).
+3. Select **Small manor** and wait for it to settle. Fire a **Boulder** at the
+   default aim to enable **Replay**. Use **Replay** to repeat the shot on each
+   of the five language presets and compare frame rates with **Stress** off and on.
 
 ### Step 7: Keep future reruns fair
 
