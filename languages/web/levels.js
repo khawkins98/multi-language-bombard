@@ -1,5 +1,5 @@
 // Level construction uses the same slot and joint order as the compiled games.
-export const shotsIn = [3, 2, 3, 8, 6, 8, 12];
+export const shotsIn = [3, 2, 3, 8, 6, 8, 12, 10, 6, 8, 12];
 
 export function buildLevel(level, add, weld, limbJoint, dummies) {
     const FRAME_FORCE = 60000;
@@ -32,12 +32,15 @@ export function buildLevel(level, add, weld, limbJoint, dummies) {
         for (let r = 0; r < rows; r++) {
             const y = 0.25 + r * 0.5;
             const shift = r % 2 === 1 ? 0.5 : 0;
+            // The nine-course gate towers have two brick bands and a crenellated top.
+            const material = rows === 9 && (r === 2 || r === 6) ? "brick" : "stone";
             for (let i = 0; i < 4; i++) {
+                if (rows === 9 && r === 8 && i % 2 === 1) continue;
                 const a = -1.75 + i + shift;
-                add([x + a, y, z - 2.0], alongX, "stone");
-                add([x + 2, y, z + a], alongZ, "stone");
-                add([x - a, y, z + 2.0], alongX, "stone");
-                add([x - 2, y, z - a], alongZ, "stone");
+                add([x + a, y, z - 2.0], alongX, material);
+                add([x + 2, y, z + a], alongZ, material);
+                add([x - a, y, z + 2.0], alongX, material);
+                add([x - 2, y, z - a], alongZ, material);
             }
         }
     }
@@ -313,7 +316,106 @@ export function buildLevel(level, add, weld, limbJoint, dummies) {
         }
     }
 
+    // Alternate half stones at the ends. Narrow pairs of stones leave an
+    // opening through two courses, with a full stone spanning it above.
+    function curtain(x, z, angle, length, count, rows) {
+        const width = length / count;
+        const turn = [0, Math.sin(angle * 0.5), 0, Math.cos(angle * 0.5)];
+        for (let r = 0; r <= rows; r++) {
+            const slit = r === 3 || r === 4;
+            const shift = !slit && r < rows && r % 2 === 1;
+            for (let i = 0; i < count + Number(shift); i++) {
+                if (r === rows && i % 2 === 1) continue;
+                let lo = Math.max(0, i - (shift ? 0.5 : 0)) * width;
+                let hi = Math.min(count, i + (shift ? 0.5 : 1)) * width;
+                if (slit && i % 2 === 1) lo += 0.12;
+                if (slit && i % 2 === 0 && i + 1 < count) hi -= 0.12;
+                const d = (lo + hi - length) * 0.5;
+                add([x + d * Math.cos(angle), (r + 0.5) * 0.6, z - d * Math.sin(angle)],
+                    [(hi - lo) * 0.5 - 0.005, 0.3, 0.3], "stone", turn);
+            }
+        }
+    }
+
+    function turret(x, z) {
+        for (let r = 0; r <= 11; r++) {
+            for (let i = 0; i < 12; i += r === 11 ? 2 : 1) {
+                const a = (i + (r % 2) * 0.5) * 0.5235988;
+                add([x + 1.92 * Math.sin(a), (r + 0.5) * 0.6, z + 1.92 * Math.cos(a)],
+                    [0.46, 0.3, 0.18], "stone", [0, Math.sin(a * 0.5), 0, Math.cos(a * 0.5)]);
+            }
+        }
+    }
+
+    function platform(canopy, height) {
+        const beams = [];
+        for (const z of [-1.25, 1.25]) {
+            const left = post(-1.75, z, 3, 0.15), right = post(1.75, z, 3, 0.15);
+            const beam = add([0, 3.15, z], [2, 0.15, 0.15], "timber");
+            join(left, beam, [-1.75, 3, z]);
+            join(right, beam, [1.75, 3, z]);
+            beams.push(beam);
+            if (canopy) {
+                const pole = add([0, 4.46, z], [0.1, 1.04, 0.1], "timber");
+                join(beam, pole, [0, 3.3, z]);
+                const sheet = add([0, 5.54, z], [2.4, 0.04, 1.24], "cloth");
+                nail(pole, sheet, [0, 5.5, z]);
+            }
+        }
+        for (let i = 0; i < 8; i++) {
+            const x = (i - 3.5) * 0.5;
+            const board = add([x, 3.36, 0], [0.24, 0.06, 1.5], "timber");
+            nail(beams[0], board, [x, 3.3, -1.25]);
+            nail(beams[1], board, [x, 3.3, 1.25]);
+        }
+        const mast = post(-1, -3, height, 0.09);
+        const flag = add([0.11, height - 0.7, -3], [1, 0.6, 0.04], "cloth");
+        nail(mast, flag, [-0.9, height - 0.7, -3]);
+    }
+
+    function fort() {
+        const side = 1.5707964;
+        if (level === 7) {
+            curtain(0, -5, 0, 16, 16, 5);
+            for (const s of [-1, 1]) {
+                curtain(s * 7.7, 0, side, 9.38, 10, 5);
+                curtain(s * 4.8, 5, 0, 6.4, 6, 5);
+                tower(s * 4, 7.6, 9);
+            }
+            platform(true, 8);
+        } else if (level === 8) {
+            for (const s of [-1, 1]) {
+                curtain(0, s * 4, 0, 10, 6, 13);
+                curtain(s * 4.7, 0, side, 7.38, 6, 13);
+                for (const x of [-4.3, 4.3]) curtain(x, s * 4.61, 0, 1.4, 1, 15);
+            }
+            platform(false, 11);
+        } else if (level === 9) {
+            for (const s of [-1, 1]) {
+                curtain(0, s * 5, 0, 9.64, 8, 7);
+                curtain(s * 7, 0, side, 5.64, 4, 7);
+                turret(-7, s * 5);
+                turret(7, s * 5);
+            }
+            platform(false, 9);
+        } else {
+            for (const s of [-1, 1]) {
+                curtain(0, s * 5, 0, 6.58, 4, 5);
+                curtain(s * 5, 0, side, 6.58, 4, 5);
+                for (const t of [-1, 1]) {
+                    const a = s * t * 0.4;
+                    curtain(t * 3.6, s * 5.64, side, 1.86, 2, 5);
+                    curtain(s * 5.64, t * 3.6, 0, 1.86, 2, 5);
+                    curtain(t * 5.98, s * 7.61, -a, 4.54, 4, 6);
+                    curtain(s * 7.61, t * 5.98, a - side, 4.54, 4, 6);
+                }
+            }
+            platform(false, 7);
+        }
+    }
+
     switch (level) {
+        case 7: case 8: case 9: case 10: return fort();
         case 0: return cottage(0, 0);
         case 1: return bridge(0, -2, 5);
         case 2: return tower(0, 0, 20);

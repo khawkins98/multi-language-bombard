@@ -35,12 +35,15 @@ void tower(Game& g, float x, float z, int rows) {
     for (int r = 0; r < rows; r++) {
         const float y = 0.25f + static_cast<float>(r) * 0.5f;
         const float shift = r % 2 == 1 ? 0.5f : 0.0f;
+        // The nine-course gate towers have two brick bands and a crenellated top.
+        const auto material = rows == 9 && (r == 2 || r == 6) ? Material::Brick : Material::Stone;
         for (int i = 0; i < 4; i++) {
+            if (rows == 9 && r == 8 && i % 2 == 1) continue;
             const float a = -1.75f + static_cast<float>(i) + shift;
-            g.add_part({x + a, y, z - 2.0f}, along_x, Material::Stone);
-            g.add_part({x + 2.0f, y, z + a}, along_z, Material::Stone);
-            g.add_part({x - a, y, z + 2.0f}, along_x, Material::Stone);
-            g.add_part({x - 2.0f, y, z - a}, along_z, Material::Stone);
+            g.add_part({x + a, y, z - 2.0f}, along_x, material);
+            g.add_part({x + 2.0f, y, z + a}, along_z, material);
+            g.add_part({x - a, y, z + 2.0f}, along_x, material);
+            g.add_part({x - 2.0f, y, z - a}, along_z, material);
         }
     }
 }
@@ -324,6 +327,107 @@ void manor(Game& g, int wide, int deep, int storeys, int dummies) {
     }
 }
 
+// Alternate half stones at the ends. Narrow pairs of stones leave an
+// opening through two courses, with a full stone spanning it above.
+void curtain(Game& g, float x, float z, float angle, float length, int count, int rows) {
+    const auto width = length / static_cast<float>(count);
+    const auto turn = Quat{0, sine(angle * 0.5f), 0, cosine(angle * 0.5f)};
+    for (int r = 0; r <= rows; r++) {
+        const auto slit = r == 3 || r == 4;
+        const auto shift = !slit && r < rows && r % 2 == 1;
+        for (int i = 0; i < count + static_cast<int>(shift); i++) {
+            if (r == rows && i % 2 == 1) continue;
+            float lo = (shift && i > 0 ? static_cast<float>(i) - 0.5f : static_cast<float>(i)) * width;
+            float hi = (i == count ? static_cast<float>(count) : static_cast<float>(i) + (shift ? 0.5f : 1.0f)) * width;
+            if (slit && i % 2 == 1) lo += 0.12f;
+            if (slit && i % 2 == 0 && i + 1 < count) hi -= 0.12f;
+            const auto d = (lo + hi - length) * 0.5f;
+            g.add_part({x + d * cosine(angle), (static_cast<float>(r) + 0.5f) * 0.6f, z - d * sine(angle)}, {(hi - lo) * 0.5f - 0.005f, 0.3f, 0.3f}, Material::Stone, turn);
+        }
+    }
+}
+
+void turret(Game& g, float x, float z) {
+    for (int r = 0; r <= 11; r++) {
+        for (int i = 0; i < 12; i++) {
+            if (r == 11 && i % 2 == 1) continue;
+            const auto a = (static_cast<float>(i) + static_cast<float>(r % 2) * 0.5f) * 0.5235988f;
+            g.add_part({x + 1.92f * sine(a), (static_cast<float>(r) + 0.5f) * 0.6f, z + 1.92f * cosine(a)}, {0.46f, 0.3f, 0.18f}, Material::Stone, Quat{0, sine(a * 0.5f), 0, cosine(a * 0.5f)});
+        }
+    }
+}
+
+void platform(Game& g, bool canopy, float height) {
+    std::array<int, 2> beams{};
+    for (int k = 0; k < 2; k++) {
+        const auto z = k == 0 ? -1.25f : 1.25f;
+        const auto left = post(g, -1.75f, z, 3, 0.15f);
+        const auto right = post(g, 1.75f, z, 3, 0.15f);
+        const auto beam = g.add_part({0, 3.15f, z}, {2, 0.15f, 0.15f}, Material::Timber);
+        join(left, beam, {-1.75f, 3, z});
+        join(right, beam, {1.75f, 3, z});
+        beams[k] = beam;
+        if (canopy) {
+            const auto pole = g.add_part({0, 4.46f, z}, {0.1f, 1.04f, 0.1f}, Material::Timber);
+            join(beam, pole, {0, 3.3f, z});
+            const auto sheet = g.add_part({0, 5.54f, z}, {2.4f, 0.04f, 1.24f}, Material::Cloth);
+            nail(pole, sheet, {0, 5.5f, z});
+        }
+    }
+    for (int i = 0; i < 8; i++) {
+        const auto x = (static_cast<float>(i) - 3.5f) * 0.5f;
+        const auto board = g.add_part({x, 3.36f, 0}, {0.24f, 0.06f, 1.5f}, Material::Timber);
+        nail(beams[0], board, {x, 3.3f, -1.25f});
+        nail(beams[1], board, {x, 3.3f, 1.25f});
+    }
+    const auto mast = post(g, -1, -3, height, 0.09f);
+    const auto flag = g.add_part({0.11f, height - 0.7f, -3}, {1, 0.6f, 0.04f}, Material::Cloth);
+    nail(mast, flag, {-0.9f, height - 0.7f, -3});
+}
+
+void fort(Game& g, Level level) {
+    const auto side = 1.5707964f;
+    if (level == Level::RomanFort) {
+        curtain(g, 0, -5, 0, 16, 16, 5);
+        for (float s : {-1.0f, 1.0f}) {
+            curtain(g, s * 7.7f, 0, side, 9.38f, 10, 5);
+            curtain(g, s * 4.8f, 5, 0, 6.4f, 6, 5);
+            tower(g, s * 4, 7.6f, 9);
+        }
+        platform(g, true, 8);
+    } else if (level == Level::SquareKeep) {
+        for (float s : {-1.0f, 1.0f}) {
+            curtain(g, 0, s * 4, 0, 10, 6, 13);
+            curtain(g, s * 4.7f, 0, side, 7.38f, 6, 13);
+            for (float x : {-4.3f, 4.3f}) {
+                curtain(g, x, s * 4.61f, 0, 1.4f, 1, 15);
+            }
+        }
+        platform(g, false, 11);
+    } else if (level == Level::RoundCastle) {
+        for (float s : {-1.0f, 1.0f}) {
+            curtain(g, 0, s * 5, 0, 9.64f, 8, 7);
+            curtain(g, s * 7, 0, side, 5.64f, 4, 7);
+            turret(g, -7, s * 5);
+            turret(g, 7, s * 5);
+        }
+        platform(g, false, 9);
+    } else {
+        for (float s : {-1.0f, 1.0f}) {
+            curtain(g, 0, s * 5, 0, 6.58f, 4, 5);
+            curtain(g, s * 5, 0, side, 6.58f, 4, 5);
+            for (float t : {-1.0f, 1.0f}) {
+                const auto a = s * t * 0.4f;
+                curtain(g, t * 3.6f, s * 5.64f, side, 1.86f, 2, 5);
+                curtain(g, s * 5.64f, t * 3.6f, 0, 1.86f, 2, 5);
+                curtain(g, t * 5.98f, s * 7.61f, -a, 4.54f, 4, 6);
+                curtain(g, s * 7.61f, t * 5.98f, a - side, 4.54f, 4, 6);
+            }
+        }
+        platform(g, false, 7);
+    }
+}
+
 }  // namespace
 
 std::uint32_t shots_in(Level level) {
@@ -335,6 +439,10 @@ std::uint32_t shots_in(Level level) {
         case Level::SmallManor: return 6;
         case Level::Manor: return 8;
         case Level::GreatManor: return 12;
+        case Level::RomanFort: return 10;
+        case Level::SquareKeep: return 6;
+        case Level::RoundCastle: return 8;
+        case Level::StarFort: return 12;
     }
     return 0;
 }
@@ -355,5 +463,9 @@ void build_level(Game& game, Level level) {
         case Level::SmallManor: manor(game, 4, 2, 2, 6); break;
         case Level::Manor: manor(game, 6, 3, 3, 12); break;
         case Level::GreatManor: manor(game, 8, 4, 4, 20); break;
+        case Level::RomanFort:
+        case Level::SquareKeep:
+        case Level::RoundCastle:
+        case Level::StarFort: fort(game, level); break;
     }
 }

@@ -29,7 +29,15 @@ const WASD_PLAY = {
         [230, 1, [1.5, 1.3, 2]],
     ],
 };
-const ALL_PLAYS = [...PLAYS, WASD_PLAY];
+const FORTS = [
+    { level: 7, parts: 566, shots: 10, target: [4, 1, 9.8] },
+    { level: 8, parts: 453, shots: 6, target: [0, 1, 4.3] },
+    { level: 9, parts: 761, shots: 8, target: [-7, 1, 7] },
+    { level: 10, parts: 433, shots: 12, target: [6, 1, 8] },
+];
+const ALL_PLAYS = [...PLAYS, WASD_PLAY, ...FORTS.map(({ level, target }) => ({
+    name: LEVELS[level], level, steps: 320, shots: [[160, 0, target], [225, 1, target]],
+}))];
 const files = {};
 const wasm = (name) => (files[name] ??= readFile(new URL(`../dist/${name}.wasm`, import.meta.url)).then((bytes) => WebAssembly.compile(bytes)));
 const moduleFor = (part, choice) => choice === "js" ? "js" : wasm(`${part}-${choice}`);
@@ -201,6 +209,23 @@ async function rules({ game: language }) {
         step(game, 60);
     }
     check(fired === 5 && game.read("shots") === 2 && game.read("bombs") === 1, "free play never runs out");
+
+    // Settling can push intersecting stones apart before the first shot.
+    // Inspect each game's boxes on JS physics before they have moved.
+    const world = await newPhysics("js"), fort = await newGame(language, world);
+    for (const { level, parts, shots } of FORTS) {
+        fort.start(level);
+        check(fort.read("parts") === parts && fort.read("shots") === shots, `${LEVELS[level]} starts with ${parts} parts and ${shots} shots`);
+        const { bodies, found } = world.h;
+        let deepest = 0;
+        for (let i = 1; i < bodies.length; i++) {
+            for (let j = 1; j < i; j++) {
+                if (!found.collide(bodies[j], bodies[i], -1)) continue;
+                for (let k = 0; k < found.count; k++) deepest = Math.max(deepest, -found.points[k].gap);
+            }
+        }
+        check(deepest < 0.001, `${LEVELS[level]} starts without overlapping parts`);
+    }
 
     // Both numbers come from outside, so every version has to treat a strange one the same way.
     game.start(3);
@@ -786,7 +811,7 @@ async function drawing({ graphics: choice }) {
     const put = (arr, idx, x, y, z, shade, shape, look, sNeg = [-1, -1, -1], sPos = [-1, -1, -1], sMid = 0, dmg = 0) =>
         arr.set([x, y, z, 0, 0, 0, 1, 0.5, 0.5, 0.5, shade, shape, look, ...sNeg, ...sPos, sMid, dmg], idx * THING);
     const things = new Float32Array(7 * THING);
-    put(things, 0, 0, 1, 0, 1, 0, 1);
+    put(things, 0, 0, 1, 0, 1, 0, 9);
     put(things, 1, 0, 1, 25, 1, 0, 1);
     put(things, 2, 0, 1, 6, 1, 0, 4);
     put(things, 3, 0, 1, 0, 1, 0, 4);
@@ -812,6 +837,7 @@ async function drawing({ graphics: choice }) {
     // Ordered: 0=hidden box (z=25), 1=box (0,1,0), 2=stressed box (-1,1,0), 3=ball (1,1,0), 4=far glass (0,1,0), 5=near glass (0,1,6).
     const u = state.uploaded;
     check(u.length === 6 * INST && Math.abs(u[0 * INST + 2] - 25) < 1e-4 && Math.abs(u[4 * INST + 2] - 0) < 1e-4 && Math.abs(u[5 * INST + 2] - 6) < 1e-4, "draws far glass before near glass");
+    check([1.1, 0.22, 0.15, -1].every((v, i) => Math.abs(u[INST + 10 + i] - v) < 1e-4), "marks opaque cloth for the woven pattern");
     // Stressed timber box keeps base timber RGBA (1.12, 0.92, 0.68, 1.0) in iColour and packs (neg.xyz, mid) at 14..17 and (pos.xyz, dmg) at 18..21.
     const stressedBase = u.subarray(2 * INST + 10, 2 * INST + 14);
     const stressedPacked = u.subarray(2 * INST + 14, 2 * INST + 22);

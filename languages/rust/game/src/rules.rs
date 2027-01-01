@@ -11,6 +11,7 @@ pub enum Material {
     Timber,
     Stone,
     Cart,
+    Cloth,
     Brick,
     Glass,
     Rubble,
@@ -30,6 +31,7 @@ impl Material {
     pub fn spec(self) -> MaterialSpec {
         let (density, friction, strength, shade, look) = match self {
             Material::Timber => (600.0, 0.5, 200000.0, 0.62, Look::Timber),
+            Material::Cloth => (80.0, 0.5, 5000.0, 0.9, Look::Cloth),
             Material::Cart => (333.0, 0.6, 400000.0, 0.42, Look::Cart),
             Material::Brick => (1800.0, 0.7, 150000.0, 0.7, Look::Brick),
             Material::Glass => (1000.0, 0.4, 5000.0, 0.8, Look::Glass),

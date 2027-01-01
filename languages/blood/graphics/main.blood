@@ -11,7 +11,7 @@ priv const LOOK_GLASS: i32 = 4
 priv const LOOK_SHOT: i32 = 7
 priv const GLASS_ALPHA: f32 = 0.38
 
-priv const TINTS: [[f32; 3]; 9] = [
+priv const TINTS: [[f32; 3]; 10] = [
     [1.0, 1.0, 1.0],
     [1.12, 0.92, 0.68],
     [1.15, 0.62, 0.5],
@@ -21,6 +21,7 @@ priv const TINTS: [[f32; 3]; 9] = [
     [1.25, 1.0, 0.35],
     [1.0, 1.0, 1.0],
     [0.8, 0.9, 1.1],
+    [1.1, 0.22, 0.15],
 ]
 
 priv fn least(a: f32, b: f32) -> f32 { if a < b { a } else { b } }
@@ -216,10 +217,10 @@ priv fn put_inst(mut dst: [f32], to: u64, src: [f32], from: u64, paint: [f32; 3]
     if kind == LOOK_SHOT {
         for c in 0u64..3 { dst[to + 10 + c] = shade * 0.15 + paint[c] * 0.85 }
     } else {
-        let ti = if kind >= 0 && kind < 9 { kind.to_u64() } else { 0u64 }
+        let ti = if kind >= 0 && kind < 10 { kind.to_u64() } else { 0u64 }
         for c in 0u64..3 { dst[to + 10 + c] = TINTS[ti][c] * shade }
     }
-    dst[to + 13] = if kind == LOOK_GLASS { GLASS_ALPHA } else { 1.0 }
+    dst[to + 13] = if kind == LOOK_GLASS { GLASS_ALPHA } else if kind == 9 { -1.0 } else { 1.0 }
     for c in 0u64..3 { dst[to + 14 + c] = src[from + 13 + c] }
     dst[to + 17] = src[from + 19]
     for c in 0u64..3 { dst[to + 18 + c] = src[from + 16 + c] }

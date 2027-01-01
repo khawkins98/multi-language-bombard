@@ -29,18 +29,21 @@ fn post(g: *Game, x: f32, z: f32, h: f32, r: f32) i32 {
     return high;
 }
 
-fn tower(g: *Game, x: f32, z: f32) void {
+fn tower(g: *Game, x: f32, z: f32, rows: usize) void {
     const along_x = v(0.5, 0.25, 0.25);
     const along_z = v(0.25, 0.25, 0.5);
-    for (0..20) |r| {
+    for (0..rows) |r| {
         const y = 0.25 + f(r) * 0.5;
         const shift: f32 = if (r % 2 == 1) 0.5 else 0;
+        // The nine-course gate towers have two brick bands and a crenellated top.
+        const material: Game.Material = if (rows == 9 and (r == 2 or r == 6)) .brick else .stone;
         for (0..4) |i| {
+            if (rows == 9 and r == 8 and i % 2 == 1) continue;
             const a = -1.75 + f(i) + shift;
-            _ = g.add(v(x + a, y, z - 2), along_x, .stone);
-            _ = g.add(v(x + 2, y, z + a), along_z, .stone);
-            _ = g.add(v(x - a, y, z + 2), along_x, .stone);
-            _ = g.add(v(x - 2, y, z - a), along_z, .stone);
+            _ = g.add(v(x + a, y, z - 2), along_x, material);
+            _ = g.add(v(x + 2, y, z + a), along_z, material);
+            _ = g.add(v(x - a, y, z + 2), along_x, material);
+            _ = g.add(v(x - 2, y, z - a), along_z, material);
         }
     }
 }
@@ -343,17 +346,127 @@ pub fn build(g: *Game, level: Game.Level) void {
     switch (level) {
         .cottage => cottage(g),
         .bridge => bridge(g, 0, -2),
-        .tower => tower(g, 0, 0),
+        .tower => tower(g, 0, 0, 20),
         .siege => {
-            tower(g, -7, 0);
+            tower(g, -7, 0, 20);
             bridge(g, 9, -2);
-            tower(g, -14, -8);
-            tower(g, -1, -12);
-            tower(g, 7, -14);
-            tower(g, -21, 0);
+            tower(g, -14, -8, 20);
+            tower(g, -1, -12, 20);
+            tower(g, 7, -14, 20);
+            tower(g, -21, 0, 20);
         },
         .small => manor(g, 4, 2, 2, 6),
         .manor => manor(g, 6, 3, 3, 12),
         .great => manor(g, 8, 4, 4, 20),
+        .roman, .keep, .castle, .star => fort(g, level),
+    }
+}
+
+// Alternate half stones at the ends. Narrow pairs of stones leave an
+// opening through two courses, with a full stone spanning it above.
+fn curtain(g: *Game, x: f32, z: f32, angle: f32, length: f32, count: usize, rows: usize) void {
+    const width = length / f(count);
+    const turn = math.Quat.init(0, math.sine(angle * 0.5), 0, math.cosine(angle * 0.5));
+    for (0..(rows + 1)) |r| {
+        const slit = r == 3 or r == 4;
+        const shift = !slit and r < rows and r % 2 == 1;
+        for (0..count + @as(usize, @intFromBool(shift))) |i| {
+            if (r == rows and i % 2 == 1) {
+                continue;
+            }
+            var lo = (if (shift and i > 0) f(i) - 0.5 else f(i)) * width;
+            var hi = (if (i == count) f(count) else f(i) + (if (shift) @as(f32, 0.5) else 1.0)) * width;
+            if (slit and i % 2 == 1) {
+                lo += 0.12;
+            }
+            if (slit and i % 2 == 0 and i + 1 < count) {
+                hi -= 0.12;
+            }
+            const d = (lo + hi - length) * 0.5;
+            _ = g.addRotated(v(x + d * math.cosine(angle), (f(r) + 0.5) * 0.6, z - d * math.sine(angle)), v((hi - lo) * 0.5 - 0.005, 0.3, 0.3), .stone, turn);
+        }
+    }
+}
+
+fn turret(g: *Game, x: f32, z: f32) void {
+    for (0..12) |r| {
+        for (0..12) |i| {
+            if (r == 11 and i % 2 == 1) {
+                continue;
+            }
+            const a = (f(i) + f(r % 2) * 0.5) * 0.5235988;
+            _ = g.addRotated(v(x + 1.92 * math.sine(a), (f(r) + 0.5) * 0.6, z + 1.92 * math.cosine(a)), v(0.46, 0.3, 0.18), .stone, math.Quat.init(0, math.sine(a * 0.5), 0, math.cosine(a * 0.5)));
+        }
+    }
+}
+
+fn platform(g: *Game, canopy: bool, height: f32) void {
+    var beams: [2]i32 = undefined;
+    for (0..2) |k| {
+        const z: f32 = if (k == 0) -1.25 else 1.25;
+        const left = post(g, -1.75, z, 3, 0.15);
+        const right = post(g, 1.75, z, 3, 0.15);
+        const beam = g.add(v(0, 3.15, z), v(2, 0.15, 0.15), .timber);
+        join(left, beam, v(-1.75, 3, z));
+        join(right, beam, v(1.75, 3, z));
+        beams[k] = beam;
+        if (canopy) {
+            const pole = g.add(v(0, 4.46, z), v(0.1, 1.04, 0.1), .timber);
+            join(beam, pole, v(0, 3.3, z));
+            const sheet = g.add(v(0, 5.54, z), v(2.4, 0.04, 1.24), .cloth);
+            nail(pole, sheet, v(0, 5.5, z));
+        }
+    }
+    for (0..8) |i| {
+        const x = (f(i) - 3.5) * 0.5;
+        const board = g.add(v(x, 3.36, 0), v(0.24, 0.06, 1.5), .timber);
+        nail(beams[0], board, v(x, 3.3, -1.25));
+        nail(beams[1], board, v(x, 3.3, 1.25));
+    }
+    const mast = post(g, -1, -3, height, 0.09);
+    const flag = g.add(v(0.11, height - 0.7, -3), v(1, 0.6, 0.04), .cloth);
+    nail(mast, flag, v(-0.9, height - 0.7, -3));
+}
+
+fn fort(g: *Game, level: Game.Level) void {
+    const side = 1.5707964;
+    if (level == .roman) {
+        curtain(g, 0, -5, 0, 16, 16, 5);
+        for ([_]f32{ -1.0, 1.0 }) |s| {
+            curtain(g, s * 7.7, 0, side, 9.38, 10, 5);
+            curtain(g, s * 4.8, 5, 0, 6.4, 6, 5);
+            tower(g, s * 4, 7.6, 9);
+        }
+        platform(g, true, 8);
+    } else if (level == .keep) {
+        for ([_]f32{ -1.0, 1.0 }) |s| {
+            curtain(g, 0, s * 4, 0, 10, 6, 13);
+            curtain(g, s * 4.7, 0, side, 7.38, 6, 13);
+            for ([_]f32{ -4.3, 4.3 }) |x| {
+                curtain(g, x, s * 4.61, 0, 1.4, 1, 15);
+            }
+        }
+        platform(g, false, 11);
+    } else if (level == .castle) {
+        for ([_]f32{ -1.0, 1.0 }) |s| {
+            curtain(g, 0, s * 5, 0, 9.64, 8, 7);
+            curtain(g, s * 7, 0, side, 5.64, 4, 7);
+            turret(g, -7, s * 5);
+            turret(g, 7, s * 5);
+        }
+        platform(g, false, 9);
+    } else {
+        for ([_]f32{ -1.0, 1.0 }) |s| {
+            curtain(g, 0, s * 5, 0, 6.58, 4, 5);
+            curtain(g, s * 5, 0, side, 6.58, 4, 5);
+            for ([_]f32{ -1.0, 1.0 }) |t| {
+                const a = s * t * 0.4;
+                curtain(g, t * 3.6, s * 5.64, side, 1.86, 2, 5);
+                curtain(g, s * 5.64, t * 3.6, 0, 1.86, 2, 5);
+                curtain(g, t * 5.98, s * 7.61, -a, 4.54, 4, 6);
+                curtain(g, s * 7.61, t * 5.98, a - side, 4.54, 4, 6);
+            }
+        }
+        platform(g, false, 7);
     }
 }

@@ -73,6 +73,17 @@ void main() {
         + texture(uShadow, s + vec3(-t, t, 0.0)) + texture(uShadow, s + vec3(t, t, 0.0)));
   }
   vec3 base = vColour.rgb;
+  // Opaque cloth. Fade out the weave as the threads get smaller than a pixel.
+  if (vColour.a < 0.0) {
+    vec2 uv = vLocal.xy;
+    if (vSize.y < vSize.z) uv.y = vLocal.z;
+    vec2 thread = uv * 100.0;
+    float weave = sin(thread.x) * sin(thread.y);
+    float detail = 1.0 - smoothstep(1.0, 3.0, length(fwidth(thread)));
+    float stripe = vSize.y < vSize.z ? cos(uv.x * 15.708) : 0.25 - abs(uv.y);
+    base = mix(base, vec3(1.0, 0.9, 0.65), smoothstep(-0.02, 0.02, stripe));
+    base *= 0.94 + 0.06 * weave * detail;
+  }
   float dmg = clamp(vStressPos.w, 0.0, 1.0);
   if (vStressNeg.x >= 0.0) {
     vec3 u = clamp(vLocal, -1.0, 1.0) * 0.5 + 0.5;
@@ -96,7 +107,7 @@ void main() {
   float sun = 0.62 * facing * lit;
   vec3 light = uSky * (0.42 + 0.18 * n.y) + vec3(sun);
   float haze = smoothstep(38.0, 125.0, distance(vWorld, uEye));
-  color = vec4(mix(base * light, uSky, haze), vColour.a);
+  color = vec4(mix(base * light, uSky, haze), abs(vColour.a));
 }`;
 
 const DEPTH_ONLY = `#version 300 es

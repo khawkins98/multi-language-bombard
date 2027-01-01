@@ -1,10 +1,12 @@
 // The page: input, timing, presets, split-screen comparison and swapping the parts of the game.
 import { COLLAPSES, MEASURES, compare, compareGraphics, compareMixes, comparePhysics, idleWebGl } from "./bench.js";
+import { shotsIn } from "./levels.js";
 import { openWebGl } from "./graphics.js";
 import { JS_FILES, LEVELS, NAMES, PARTS, PHASE, SHOTS, loadGame, loadGraphics, loadPhysics } from "./load.js";
 import { createSpeaker, prepare } from "./sound.js";
 
 const $ = (id) => document.getElementById(id);
+const dialogOpen = () => $("compare").open || $("scenarios").open;
 const stage = $("stage");
 const STEP = 1000 / 60;
 const BOMB = SHOTS.indexOf("Bomb");
@@ -392,7 +394,10 @@ function start() {
     log = [];
     script = null;
     firstShot = shot;
+    $("live").replaceChildren();
+    for (const time of $("custom-matrix").querySelectorAll(".time")) time.textContent = "";
     for (const p of panes) {
+        p.timesEl.textContent = "";
         p.game.start(level, endless);
         p.game.pick(shot);
         p.recent.length = 0;
@@ -426,7 +431,7 @@ function frame(now) {
 }
 
 function tick(now) {
-    if (!panes.length || swapping || $("compare").open) {
+    if (!panes.length || swapping || dialogOpen()) {
         last = 0;
         return;
     }
@@ -579,7 +584,7 @@ for (const type of ["pointerup", "pointercancel"]) stage.addEventListener(type, 
 let wheelAccum = 0, lastWheel = 0;
 stage.addEventListener("wheel", (e) => {
     if (e.target.closest(".pane-hud")) return;
-    if (!ready() || $("compare").open) return;
+    if (!ready() || dialogOpen()) return;
     e.preventDefault();
     if (e.deltaY === 0) return;
     const now = performance.now();
@@ -599,7 +604,7 @@ $("fire").addEventListener("pointerdown", (e) => { if (e.button === 0) fire(); }
 $("fire").addEventListener("click", (e) => { if (e.detail === 0) fire(); }); // Keyboard and assistive technology.
 
 addEventListener("keydown", (e) => {
-    if ($("compare").open || !ready() || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (dialogOpen() || !ready() || e.metaKey || e.ctrlKey || e.altKey) return;
     const k = e.key.toLowerCase();
     if (k === "w" || k === "a" || k === "s" || k === "d") {
         if (e.target.matches('select, textarea, input:not([type="checkbox"])')) return;
@@ -662,15 +667,48 @@ for (const [count, label] of [[1, "Single view"], [2, "2-way split"], [3, "3-way
     $("split").append(b);
 }
 
-LEVELS.forEach((name, i) => $("level").append(new Option(name, i)));
-$("level").addEventListener("change", (e) => {
-    level = Number(e.target.value);
-    if (ready()) start();
+// Lay out the forts first without renumbering the original replay scripts.
+const scenarios = $("scenarios");
+const cards = LEVELS.map((name, i) => {
+    const preview = element("span", { className: "preview" });
+    preview.style.backgroundPositionY = `${100 * i / (LEVELS.length - 1)}%`;
+    const card = element("button", {}, preview, element("strong", {}, name), element("small"));
+    card.addEventListener("click", () => {
+        scenarios.close();
+        if (level === i) return;
+        level = i;
+        showLevel();
+        start();
+    });
+    return card;
 });
+$("forts").append(...cards.slice(7));
+$("buildings").append(...cards.slice(0, 7));
+
+function showLevel() {
+    $("level").textContent = LEVELS[level];
+    $("level").setAttribute("aria-label", `Scenarios, current layout: ${LEVELS[level]}`);
+    cards.forEach((card, i) => {
+        card.setAttribute("aria-current", String(i === level));
+        card.querySelector("small").textContent = endless ? "Endless" : `${shotsIn[i]} shots`;
+    });
+}
+showLevel();
+$("level").addEventListener("click", () => {
+    if (!ready()) return;
+    keys.clear();
+    drag = null;
+    scenarios.showModal();
+    scenarios.scrollTop = 0;
+});
+$("resume").addEventListener("click", () => scenarios.close());
+// Keep arrows and Space in the game after Resume, Escape or any card.
+scenarios.addEventListener("close", () => $("view").focus());
 $("restart").addEventListener("click", () => { if (ready()) start(); });
 $("again").addEventListener("click", () => { if (ready()) again(); });
 $("endless").addEventListener("change", (e) => {
     endless = e.target.checked;
+    showLevel();
     if (ready()) start();
 });
 SHOTS.forEach((name, i) => {
@@ -685,7 +723,7 @@ SHOTS.forEach((name, i) => {
 addEventListener("resize", resize);
 if ("ResizeObserver" in window) new ResizeObserver(resize).observe(stage);
 document.addEventListener("visibilitychange", () => { last = 0; keys.clear(); });
-document.addEventListener("contextmenu", (e) => { if (!$("compare").open) e.preventDefault(); });
+document.addEventListener("contextmenu", (e) => { if (!dialogOpen()) e.preventDefault(); });
 
 // ---------------------------------------------------------------- the comparison
 

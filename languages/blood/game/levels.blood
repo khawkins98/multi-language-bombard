@@ -2,14 +2,16 @@ namespace bombard
 
 /// Everything here only places parts; the rules never look at a level again once it is built.
 @derive(Copy, Eq)
-pub enum Level { Cottage, Footbridge, Watchtower, Siege, SmallManor, Manor, GreatManor }
+pub enum Level { Cottage, Footbridge, Watchtower, Siege, SmallManor, Manor, GreatManor, RomanFort, SquareKeep, RoundCastle, StarFort }
 
 pub fn Level.from_index(i: i32) -> Level {
-    match i { 0 => .Cottage, 1 => .Footbridge, 2 => .Watchtower, 4 => .SmallManor, 5 => .Manor, 6 => .GreatManor, _ => .Siege }
+    match i { 0 => .Cottage, 1 => .Footbridge, 2 => .Watchtower, 4 => .SmallManor, 5 => .Manor, 6 => .GreatManor,
+        7 => .RomanFort, 8 => .SquareKeep, 9 => .RoundCastle, 10 => .StarFort, _ => .Siege }
 }
 
 pub fn Level.shots(l: Level) -> u32 {
-    match l { .Cottage | .Watchtower => 3, .Footbridge => 2, .SmallManor => 6, .Siege | .Manor => 8, .GreatManor => 12 }
+    match l { .Cottage | .Watchtower => 3, .Footbridge => 2, .SmallManor => 6, .Siege | .Manor => 8, .GreatManor => 12,
+        .RomanFort => 10, .SquareKeep => 6, .RoundCastle => 8, .StarFort => 12 }
 }
 
 pub fn Level.build(l: Level, mut g: Game) needs { Phys } {
@@ -28,6 +30,7 @@ pub fn Level.build(l: Level, mut g: Game) needs { Phys } {
         .SmallManor => g.manor(4, 2, 2, 6)
         .Manor => g.manor(6, 3, 3, 12)
         .GreatManor => g.manor(8, 4, 4, 20)
+        .RomanFort | .SquareKeep | .RoundCastle | .StarFort => g.fort(l)
     }
 }
 
@@ -68,12 +71,15 @@ priv fn Game.tower(mut g: Game, x: f32, z: f32, rows: u32) needs { Phys } {
     for r in 0..rows {
         let y: f32 = 0.25 + r.to_f32() * 0.5
         let shift: f32 = if r % 2 == 1 { 0.5 } else { 0.0 }
+        // The nine-course gate towers have two brick bands and a crenellated top.
+        let material: Material = if rows == 9 && (r == 2 || r == 6) { .Brick } else { .Stone }
         for i in 0..4 {
+            if rows == 9 && r == 8 && i % 2 == 1 { continue }
             let a: f32 = -1.75 + i.to_f32() + shift
-            g.add_part(v3(x + a, y, z - 2.0), along_x, .Stone)
-            g.add_part(v3(x + 2.0, y, z + a), along_z, .Stone)
-            g.add_part(v3(x - a, y, z + 2.0), along_x, .Stone)
-            g.add_part(v3(x - 2.0, y, z - a), along_z, .Stone)
+            g.add_part(v3(x + a, y, z - 2.0), along_x, material)
+            g.add_part(v3(x + 2.0, y, z + a), along_z, material)
+            g.add_part(v3(x - a, y, z + 2.0), along_x, material)
+            g.add_part(v3(x - 2.0, y, z - a), along_z, material)
         }
     }
 }
@@ -392,5 +398,107 @@ priv fn Game.manor(mut g: Game, wide: u64, deep: u64, storeys: u64, dummies: u64
             1 => v3(bay + 0.6, 0.0, 3.2 + (i % 2).to_f32())
             _ => v3(bay, BAY + 0.08, z + inside_z - 0.6)
         })
+    }
+}
+
+// Alternate half stones at the ends. Narrow pairs of stones leave an
+// opening through two courses, with a full stone spanning it above.
+priv fn Game.curtain(mut g: Game, x: f32, z: f32, angle: f32, length: f32, count: u32, rows: u32) needs { Phys } {
+    let width = length / count.to_f32()
+    let turn = Quat { y: sin(angle * 0.5), w: cos(angle * 0.5) }
+    for r in 0..(rows + 1) {
+        let slit = r == 3 || r == 4
+        let shift = !slit && r < rows && r % 2 == 1
+        let extra: u32 = if shift { 1 } else { 0 }
+        for i in 0..(count + extra) {
+            if r == rows && i % 2 == 1 { continue }
+            let lo = (if shift && i > 0 { i.to_f32() - 0.5 } else { i.to_f32() }) * width
+            let hi = (if i == count { count.to_f32() } else { i.to_f32() + (if shift { 0.5 } else { 1.0 }) }) * width
+            if slit && i % 2 == 1 { lo += 0.12 }
+            if slit && i % 2 == 0 && i + 1 < count { hi -= 0.12 }
+            let d = (lo + hi - length) * 0.5
+            g.add_part(v3(x + d * cos(angle), (r.to_f32() + 0.5) * 0.6, z - d * sin(angle)), v3((hi - lo) * 0.5 - 0.005, 0.3, 0.3), .Stone, turn)
+        }
+    }
+}
+
+priv fn Game.turret(mut g: Game, x: f32, z: f32) needs { Phys } {
+    for r in 0..12 {
+        for i in 0..12 {
+            if r == 11 && i % 2 == 1 { continue }
+            let a = (i.to_f32() + (r % 2).to_f32() * 0.5) * 0.5235988
+            g.add_part(v3(x + 1.92 * sin(a), (r.to_f32() + 0.5) * 0.6, z + 1.92 * cos(a)), v3(0.46, 0.3, 0.18), .Stone, Quat { y: sin(a * 0.5), w: cos(a * 0.5) })
+        }
+    }
+}
+
+priv fn Game.platform(mut g: Game, canopy: bool, height: f32) needs { Phys } {
+    let beams: [i32; 2] = [GROUND, GROUND]
+    for k in 0u64..2 {
+        let z: f32 = if k == 0 { -1.25 } else { 1.25 }
+        let left = g.post(-1.75, z, 3.0, 0.15)
+        let right = g.post(1.75, z, 3.0, 0.15)
+        let beam = g.add_part(v3(0.0, 3.15, z), v3(2.0, 0.15, 0.15), .Timber)
+        join(left, beam, v3(-1.75, 3.0, z))
+        join(right, beam, v3(1.75, 3.0, z))
+        beams[k] = beam
+        if canopy {
+            let pole = g.add_part(v3(0.0, 4.46, z), v3(0.1, 1.04, 0.1), .Timber)
+            join(beam, pole, v3(0.0, 3.3, z))
+            let sheet = g.add_part(v3(0.0, 5.54, z), v3(2.4, 0.04, 1.24), .Cloth)
+            nail(pole, sheet, v3(0.0, 5.5, z))
+        }
+    }
+    for i in 0..8 {
+        let x = (i.to_f32() - 3.5) * 0.5
+        let board = g.add_part(v3(x, 3.36, 0.0), v3(0.24, 0.06, 1.5), .Timber)
+        nail(beams[0], board, v3(x, 3.3, -1.25))
+        nail(beams[1], board, v3(x, 3.3, 1.25))
+    }
+    let mast = g.post(-1.0, -3.0, height, 0.09)
+    let flag = g.add_part(v3(0.11, height - 0.7, -3.0), v3(1.0, 0.6, 0.04), .Cloth)
+    nail(mast, flag, v3(-0.9, height - 0.7, -3.0))
+}
+
+priv fn Game.fort(mut g: Game, level: Level) needs { Phys } {
+    let side: f32 = 1.5707964
+    if level == .RomanFort {
+        g.curtain(0.0, -5.0, 0.0, 16.0, 16, 5)
+        for s in [-1.0f32, 1.0] {
+            g.curtain(s * 7.7, 0.0, side, 9.38, 10, 5)
+            g.curtain(s * 4.8, 5.0, 0.0, 6.4, 6, 5)
+            g.tower(s * 4.0, 7.6, 9)
+        }
+        g.platform(true, 8.0)
+    } else if level == .SquareKeep {
+        for s in [-1.0f32, 1.0] {
+            g.curtain(0.0, s * 4.0, 0.0, 10.0, 6, 13)
+            g.curtain(s * 4.7, 0.0, side, 7.38, 6, 13)
+            for x in [-4.3f32, 4.3] {
+                g.curtain(x, s * 4.61, 0.0, 1.4, 1, 15)
+            }
+        }
+        g.platform(false, 11.0)
+    } else if level == .RoundCastle {
+        for s in [-1.0f32, 1.0] {
+            g.curtain(0.0, s * 5.0, 0.0, 9.64, 8, 7)
+            g.curtain(s * 7.0, 0.0, side, 5.64, 4, 7)
+            g.turret(-7.0, s * 5.0)
+            g.turret(7.0, s * 5.0)
+        }
+        g.platform(false, 9.0)
+    } else {
+        for s in [-1.0f32, 1.0] {
+            g.curtain(0.0, s * 5.0, 0.0, 6.58, 4, 5)
+            g.curtain(s * 5.0, 0.0, side, 6.58, 4, 5)
+            for t in [-1.0f32, 1.0] {
+                let a = s * t * 0.4
+                g.curtain(t * 3.6, s * 5.64, side, 1.86, 2, 5)
+                g.curtain(s * 5.64, t * 3.6, 0.0, 1.86, 2, 5)
+                g.curtain(t * 5.98, s * 7.61, -a, 4.54, 4, 6)
+                g.curtain(s * 7.61, t * 5.98, a - side, 4.54, 4, 6)
+            }
+        }
+        g.platform(false, 7.0)
     }
 }

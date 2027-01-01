@@ -2,7 +2,7 @@ namespace bombard
 
 /// What the graphics module and the page offer the game; see ../../CONTRACT.md.
 @derive(Copy, Eq)
-pub enum Look { Ground, Timber, Brick, Stone, Glass, Metal, Dummy, Shot, Cart }
+pub enum Look { Ground, Timber, Brick, Stone, Glass, Metal, Dummy, Shot, Cart, Cloth }
 
 pub fn Look.number(l: Look) -> f32 {
     match l {
@@ -15,6 +15,7 @@ pub fn Look.number(l: Look) -> f32 {
         .Dummy => 6.0
         .Shot => 7.0
         .Cart => 8.0
+        .Cloth => 9.0
     }
 }
 

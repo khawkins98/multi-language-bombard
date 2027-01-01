@@ -36,6 +36,7 @@ ShotSpec spec(ShotKind kind) {
 MaterialSpec spec(Material material) {
     switch (material) {
         case Material::Timber: return {600, 0.5f, 200000, 0.62f, Look::Timber};
+        case Material::Cloth: return {80, 0.5f, 5000, 0.9f, Look::Cloth};
         case Material::Cart: return {333, 0.6f, 400000, 0.42f, Look::Cart};
         case Material::Brick: return {1800, 0.7f, 150000, 0.7f, Look::Brick};
         case Material::Glass: return {1000, 0.4f, 5000, 0.8f, Look::Glass};

@@ -5,10 +5,10 @@ const SHADOW_SIZE = 2048;
 const THING = 21; // Floats in a thing the game lists.
 const INST = 22; // Floats in an instance sent to the graphics card (88 bytes).
 const CUBE_CORNERS = 36, RINGS = 12, SIDES = 18;
-const LOOK = { glass: 4, shot: 7 };
-// Red, green and blue for ground, timber, brick, stone, glass, metal, dummy, shot and cart. A shot takes the paint colour instead.
+const LOOK = { glass: 4, shot: 7, cloth: 9 };
+// Red, green and blue for ground, timber, brick, stone, glass, metal, dummy, shot, cart and cloth. A shot takes the paint colour instead.
 // One flat list of floats, because a list of small lists makes a frame take several times as long.
-const TINTS = new Float32Array([1, 1, 1, 1.12, 0.92, 0.68, 1.15, 0.62, 0.5, 1, 0.99, 0.95, 0.75, 1, 1.05, 1, 1, 1.05, 1.25, 1, 0.35, 1, 1, 1, 0.8, 0.9, 1.1]);
+const TINTS = new Float32Array([1, 1, 1, 1.12, 0.92, 0.68, 1.15, 0.62, 0.5, 1, 0.99, 0.95, 0.75, 1, 1.05, 1, 1, 1.05, 1.25, 1, 0.35, 1, 1, 1, 0.8, 0.9, 1.1, 1.1, 0.22, 0.15]);
 const GLASS_ALPHA = 0.38;
 
 // ---------------------------------------------------------------- maths, with matrices by columns as WebGL expects
@@ -149,7 +149,7 @@ export function createGraphics(gl) {
         } else {
             for (let c = 0; c < 3; c++) list[to + 10 + c] = TINTS[kind * 3 + c] * shade;
         }
-        list[to + 13] = kind === LOOK.glass ? GLASS_ALPHA : 1;
+        list[to + 13] = kind === LOOK.glass ? GLASS_ALPHA : kind === LOOK.cloth ? -1 : 1;
         list[to + 14] = things[from + 13];
         list[to + 15] = things[from + 14];
         list[to + 16] = things[from + 15];

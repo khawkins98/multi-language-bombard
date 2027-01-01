@@ -44,6 +44,14 @@ For a shorter timing run, use `node languages/tools/bench.mjs 2 graphics` or rep
 After editing JavaScript, `languages/tools/build.sh js` refreshes the page in `dist/`.
 The Node checks read JavaScript directly from `web/`.
 
+After changing a layout, refresh the scenario previews. From the repository
+root, run `python3 -m http.server 8158 --bind 127.0.0.1 --directory languages`
+and open [the preview generator](http://127.0.0.1:8158/tools/previews.html) in
+Chromium. Check the framing, download the sheet and replace
+[`web/scenarios.webp`](web/scenarios.webp). The [camera positions](tools/previews.html)
+follow level number order. Run `languages/tools/build.sh js` to copy the new sheet
+into the playable site.
+
 To check a JavaScript optimization, run conformance before and after the edit
 on the same Node version, saving each run to a different file.
 
@@ -73,8 +81,8 @@ every push to `main`, or when someone starts it by hand.
 
 ## What it shows
 
-**JavaScript took 49.8 ms per step and frame** during the Small manor
-collapse after the sleeping joint fix. Blood took 12.6 ms, Zig 12.2 ms,
+In the last run before adding the forts, **JavaScript took 49.8 ms per step
+and frame** during the Small manor collapse. Blood took 12.6 ms, Zig 12.2 ms,
 Rust 11.7 ms and C++ 11.4 ms in the same run.
 JavaScript had the smallest compressed download at 33.9 KB. Zig had the
 smallest WebAssembly download at 60.7 KB.
@@ -93,11 +101,11 @@ strings, so they do not depend on line breaks.
 | Part | Blood | C++ | Rust | Zig | JavaScript |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Shared maths | 38 / 343 | 40 / 338 | 95 / 390 | 92 / 547 | — |
-| Game | 857 / 5,571 | 841 / 5,293 | 1,045 / 5,273 | 824 / 4,958 | 658 / 4,176 |
+| Game | 959 / 6,270 | 947 / 5,990 | 1,157 / 5,981 | 936 / 5,664 | 754 / 4,747 |
 | Physics | 1,946 / 10,975 | 1,353 / 9,065 | 1,988 / 9,897 | 1,575 / 9,209 | 1,336 / 9,496 |
-| Graphics | 417 / 2,445 | 392 / 2,225 | 448 / 2,140 | 362 / 2,193 | 219 / 1,528 |
-| Code to reach the other parts | 376 / 2,123 | 341 / 2,068 | 629 / 2,579 | 289 / 1,907 | 114 / 735 |
-| **All** | **3,634 / 21,457** | **2,967 / 18,989** | **4,205 / 20,279** | **3,142 / 18,814** | **2,327 / 15,935** |
+| Graphics | 418 / 2,453 | 393 / 2,231 | 449 / 2,148 | 363 / 2,201 | 219 / 1,537 |
+| Code to reach the other parts | 377 / 2,126 | 345 / 2,089 | 630 / 2,580 | 289 / 1,908 | 114 / 735 |
+| **All** | 3,738 / 22,167 | 3,078 / 19,713 | 4,319 / 20,996 | 3,255 / 19,529 | 2,423 / 16,515 |
 
 JavaScript uses `Math` and keeps its vector helpers in physics. Its game calls the
 page and physics directly. Only the physics interface gets a separate count.

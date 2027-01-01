@@ -93,7 +93,7 @@ constexpr int kOneMinusSrcAlpha = 0x0303;
 
 using Mat4 = std::array<float, 16>;
 
-constexpr std::array<std::array<float, 3>, 9> kTints = {{
+constexpr std::array<std::array<float, 3>, 10> kTints = {{
     {1.0f, 1.0f, 1.0f},
     {1.12f, 0.92f, 0.68f},
     {1.15f, 0.62f, 0.5f},
@@ -103,6 +103,7 @@ constexpr std::array<std::array<float, 3>, 9> kTints = {{
     {1.25f, 1.0f, 0.35f},
     {1.0f, 1.0f, 1.0f},
     {0.8f, 0.9f, 1.1f},
+    {1.1f, 0.22f, 0.15f},
 }};
 
 Mat4 times(const Mat4& a, const Mat4& b) {
@@ -284,12 +285,12 @@ struct Graphics {
             dst[11] = shade * 0.15f + paint[1] * 0.85f;
             dst[12] = shade * 0.15f + paint[2] * 0.85f;
         } else {
-            const auto& tint = kTints[(kind >= 0 && kind < 9) ? static_cast<std::size_t>(kind) : 0];
+            const auto& tint = kTints[(kind >= 0 && kind < 10) ? static_cast<std::size_t>(kind) : 0];
             dst[10] = tint[0] * shade;
             dst[11] = tint[1] * shade;
             dst[12] = tint[2] * shade;
         }
-        dst[13] = (kind == kLookGlass) ? kGlassAlpha : 1.0f;
+        dst[13] = (kind == kLookGlass) ? kGlassAlpha : kind == 9 ? -1.0f : 1.0f;
         dst[14] = s13;
         dst[15] = s14;
         dst[16] = s15;
