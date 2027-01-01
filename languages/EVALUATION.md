@@ -139,6 +139,12 @@ The [solver](web/solver.js) already reuses rows and vectors, and the game
 writes directly into float buffers. Physics and its interface take 1,358
 lines compared with 2,123 in the earlier throwaway solver.
 
+With the same C++ game, Small manor took 80.3 ms per step on JavaScript
+physics and 11.9 ms on Zig. In a separate replay, averaging `phys_awake`
+after each step and rules update from step 150 through 499 gave 1,241 active
+bodies for JavaScript and 1,230 for Zig. The two solvers kept similar numbers
+of bodies moving, though their contacts and final scores can differ.
+
 In a separate Node CPU profile of the all-JavaScript Small manor run from
 step 150 through 499, three functions accounted for half of 26,016 samples.
 The profiler attributed 27.4% directly to `solveContact`, 12.0% to
