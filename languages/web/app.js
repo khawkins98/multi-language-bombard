@@ -571,8 +571,8 @@ function showFlight() {
 }
 
 // After a pointer click, Space should jump. Keyboard users keep their button focus.
-document.querySelector("footer").addEventListener("click", e => {
-    if (e.detail && !dialogOpen() && e.target.closest("button, input")) $("view")?.focus();
+document.addEventListener("click", e => {
+    if (e.detail && !dialogOpen() && e.target.closest("header button, footer button, footer input")) $("view")?.focus();
 });
 
 let wheelAccum = 0, lastWheel = 0;
@@ -760,7 +760,10 @@ async function runCompare() {
     run.disabled = false;
     window.results = { played, fell, drawn, mixed };
 }
-$("open").addEventListener("click", () => openCompare().catch(fail));
+$("open").addEventListener("click", e => {
+    if (e.detail) $("compare").addEventListener("close", () => $("view")?.focus(), { once: true });
+    openCompare().catch(fail);
+});
 $("run").addEventListener("click", () => runCompare().catch((e) => {
     $("how").textContent = `The timed run stopped: ${e.message}`;
     $("run").disabled = false;
