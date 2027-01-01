@@ -1,5 +1,6 @@
 // One game per viewport. Physics owns the bodies. The game keeps the matching
 // slots, including dead ones, so reports stay valid when a part splits.
+import { WEAPONS } from "./weapons.js";
 import { buildLevel, shotsIn } from "./levels.js";
 import { PHASE, SOUNDS, THING } from "./load.js";
 
@@ -30,7 +31,7 @@ export function createGame(physics, graphics, play, fields) {
     const reports = new Float32Array(256 * 6), ring = new Float32Array(3);
     let poses = new Float32Array(), stress = new Float32Array(), things = new Float32Array();
     let phase = PHASE.finished, left, free, shotsLeft, bombs, reload, cracked, initial, score;
-    let eye, yaw, pitch, kick, picked = 0;
+    let eye, yaw, pitch, kick, flying, verticalSpeed, picked = 0;
 
     function start(level, freePlay = false) {
         p.phys_reset(h);
@@ -44,6 +45,8 @@ export function createGame(physics, graphics, play, fields) {
         reload = cracked = initial = score = kick = yaw = 0;
         eye = [0, 2.5, 30];
         pitch = 0.06;
+        flying = false;
+        verticalSpeed = 0;
         buildLevel(level, add, p.phys_weld.bind(null, h), p.phys_limb.bind(null, h), dummies);
         readPoses();
         moveRing();
@@ -68,8 +71,18 @@ export function createGame(physics, graphics, play, fields) {
 
     // Aim along the predicted path, allowing for gravity.
     const direction = () => [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)];
-    const base = () => [eye[0] + 2.4 * Math.sin(yaw), eye[1] - 1.4, eye[2] - 2.4 * Math.cos(yaw)];
-    const muzzle = () => advance(base(), direction(), 2.2);
+    function base() {
+        const tilt = Math.min(pitch + 0.08, 0);
+        const ahead = 2.4 * Math.cos(tilt) + 1.4 * Math.sin(tilt);
+        const rise = 2.4 * Math.sin(tilt) - 1.4 * Math.cos(tilt);
+        return [eye[0] + ahead * Math.sin(yaw), eye[1] + rise, eye[2] - ahead * Math.cos(yaw)];
+    }
+    function muzzle() {
+        const tip = advance(base(), direction(), 2.2);
+        if (tip[1] >= 0.8) return tip;
+        const scale = (eye[1] - 0.8) / (eye[1] - tip[1]);
+        return eye.map((v, i) => v + (tip[i] - v) * scale);
+    }
     function flight(start, d, t) {
         const at = advance(start, d, shots[picked].speed * t);
         at[1] -= 5 * t * t;
@@ -90,11 +103,20 @@ export function createGame(physics, graphics, play, fields) {
         yaw = (yaw + dx) % (2 * Math.PI);
         if (yaw > Math.PI) yaw -= 2 * Math.PI;
         if (yaw < -Math.PI) yaw += 2 * Math.PI;
-        pitch = clamp(pitch + dy, -0.08, 0.75);
+        pitch = clamp(pitch + dy, -1.42, 1.52);
         moveRing();
     }
-    function move(f, r) {
-        if (!f && !r) return;
+    function jump(toggle = false) {
+        if (toggle) {
+            flying = !flying;
+            verticalSpeed = 0;
+        } else if (!flying && eye[1] === 2.5) {
+            verticalSpeed = 7;
+        }
+    }
+    function move(f, r, up = 0) {
+        if (!f && !r && !(flying && up)) return;
+        if (flying) eye[1] = clamp(eye[1] + clamp(up, -1, 1) * 0.2, 2.5, 60);
         const step = 0.2 / Math.max(1, Math.hypot(f, r));
         const s = Math.sin(yaw), c = Math.cos(yaw);
         eye[0] = clamp(eye[0] + (s * f + c * r) * step, -60, 60);
@@ -103,6 +125,7 @@ export function createGame(physics, graphics, play, fields) {
     }
     function aimAt(x, y, z) {
         yaw = Math.atan2(x - eye[0], eye[2] - z);
+        if (Math.abs(pitch) > 0.75) pitch = 0.06;
         for (let i = 0; i < 4; i++) {
             const from = muzzle(), flat = Math.hypot(x - from[0], z - from[2]);
             const time = flat / (shots[picked].speed * Math.cos(pitch));
@@ -283,6 +306,11 @@ export function createGame(physics, graphics, play, fields) {
         crushed();
         burnFuses();
         readPoses();
+        if (!flying && (verticalSpeed || eye[1] > 2.5)) {
+            verticalSpeed -= 0.3;
+            eye[1] = Math.max(2.5, eye[1] + verticalSpeed / 60);
+            if (eye[1] === 2.5) verticalSpeed = 0;
+        }
         kick *= 0.88;
         if (reload) reload--;
         let total = 0;
@@ -307,35 +335,47 @@ export function createGame(physics, graphics, play, fields) {
         moveRing();
     }
 
-    // Ground, cannon and wheels occupy the first six drawing records.
-    function cannon(d) {
-        const at = advance(base(), d, -kick / 2);
+    function weapon(model) {
+        const d = direction(), mount = base(), at = advance(mount, d, -kick / 2);
         const cy = Math.cos(-yaw / 2), sy = Math.sin(-yaw / 2), cp = Math.cos(pitch / 2), sp = Math.sin(pitch / 2);
         const q = [cy * sp, sy * cp, -sy * sp, cy * cp];
-        const s = 0.3826834, c = 0.9238795;
-        const rotated = [q[0]*c + q[1]*s, q[1]*c - q[0]*s, q[3]*s + q[2]*c, q[3]*c - q[2]*s];
-        const mid = advance(at, d, 0.8), axle = advance(at, d, 0.5);
-        axle[1] = 0.6;
-        const side = [Math.cos(yaw), 0, Math.sin(yaw)];
+        const right = [Math.cos(yaw), 0, Math.sin(yaw)];
+        const up = [-right[2] * d[1], Math.cos(pitch), right[0] * d[1]];
         things.set([0, -1, 0, 0, 0, 0, 1, 150, 1, 150, 0.66, 0, 0]);
-        things.set([...mid, ...q, 0.17, 0.17, 1.1, 0.24, 0, 5], THING);
-        things.set([...mid, ...rotated, 0.17, 0.17, 1.1, 0.22, 0, 5], 2 * THING);
-        things.set([...advance(at, d, -0.3), ...q, 0.24, 0.24, 0.24, 0.2, 1, 7], 3 * THING);
-        things.set([...advance(axle, side, 0.45), 0, sy, 0, cy, 0.08, 0.6, 0.6, 0.4, 1, 7], 4 * THING);
-        things.set([...advance(axle, side, -0.45), 0, sy, 0, cy, 0.08, 0.6, 0.6, 0.4, 1, 7], 5 * THING);
+        things.set(model, THING);
+        for (let i = 0; i < model.length; i += THING) {
+            const t = THING + i;
+            for (let k = 0; k < 3; k++) {
+                things[t+k] = at[k] + right[k] * model[i] + up[k] * model[i+1] + d[k] * model[i+2];
+            }
+            const s = model[i+5], c = model[i+6];
+            things[t+3] = q[0]*c + q[1]*s;
+            things[t+4] = q[1]*c - q[0]*s;
+            things[t+5] = q[3]*s + q[2]*c;
+            things[t+6] = q[3]*c - q[2]*s;
+        }
+        const axle = advance(at, d, 0.5);
+        axle[1] = mount[1] - 0.5;
+        let count = 1 + model.length / THING;
+        for (const side of [0.55, -0.55]) {
+            things.set([...advance(axle, right, side), 0, sy, 0, cy, 0.08, 0.6, 0.6, 0.4, 1, 7,
+                -1, -1, -1, -1, -1, -1, 0, 0], count++ * THING);
+        }
+        return count;
     }
 
     function draw(options) {
-        if (stress.length < parts.length * 8) {
-            stress = new Float32Array(parts.length * 16);
-            things = new Float32Array((parts.length * 2 + 6) * THING);
-            for (let i = 0; i < 6; i++) things.fill(-1, i * THING + 13, i * THING + 19);
+        const loaded = !reload && shotsLeft && (picked !== BOMB || bombs);
+        const model = loaded ? WEAPONS[picked].loaded : WEAPONS[picked].empty;
+        if (stress.length < parts.length * 8) stress = new Float32Array(parts.length * 16);
+        const needed = (parts.length + 3) * THING + model.length;
+        if (things.length < needed) {
+            things = new Float32Array(2 * needed);
+            things.fill(-1, 13, 19);
         }
         into(stress);
         p.phys_stress(h);
-        const d = direction();
-        cannon(d);
-        let count = 6;
+        let count = weapon(model);
         for (let i = 0; i < parts.length; i++) {
             const part = parts[i];
             if (!part.live) continue;
@@ -352,9 +392,9 @@ export function createGame(physics, graphics, play, fields) {
             things[t + 20] = stress[i * 8 + 7];
         }
         const camera = Float32Array.of(eye[0] - Math.sin(yaw) * kick * 0.12, eye[1] + kick * 0.04, eye[2] + Math.cos(yaw) * kick * 0.12);
-        const target = flight(muzzle(), d, 23.5 / (shots[picked].speed * Math.cos(pitch)));
-        const view = target.map((v, i) => v - camera[i]), length = Math.hypot(...view);
-        graphics.frame(things.subarray(0, count * THING), count, camera, Float32Array.from(view, v => v / length), options);
+        const look = pitch - 0.1, c = Math.cos(look);
+        const view = Float32Array.of(Math.sin(yaw) * c, Math.sin(look), -Math.cos(yaw) * c);
+        graphics.frame(things.subarray(0, count * THING), count, camera, view, options);
     }
 
     function read(name) {
@@ -379,11 +419,12 @@ export function createGame(physics, graphics, play, fields) {
             case "eyeZ": return eye[2];
             case "yaw": return yaw;
             case "pitch": return pitch;
+            case "flying": return Number(flying);
             default: return 0;
         }
     }
     return {
-        start, step: physics.step, rules, draw, turn, move, aimAt, pick, fire, read,
+        start, step: physics.step, rules, draw, turn, jump, move, aimAt, pick, fire, read,
         drawWith: (other) => (graphics = other),
         state: () => Object.fromEntries(fields.map(name => [name, read(name)])),
         memory: () => poses.byteLength + stress.byteLength + things.byteLength + reports.byteLength + ring.byteLength,

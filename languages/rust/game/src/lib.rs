@@ -56,8 +56,13 @@ extern "C" fn game_turn(h: u64, dx: f32, dy: f32) {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn game_move(h: u64, forward: f32, right: f32) {
-    with(h, |app| app.game.move_by(forward, right));
+extern "C" fn game_jump(h: u64, toggle: i32) {
+    with(h, |app| app.game.jump(toggle != 0));
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn game_move(h: u64, forward: f32, right: f32, up: f32) {
+    with(h, |app| app.game.move_by(forward, right, up));
 }
 
 #[unsafe(no_mangle)]
@@ -103,6 +108,7 @@ extern "C" fn game_read(h: u64, what: i32) -> f32 {
         17 => game.eye.z,
         18 => game.yaw,
         19 => game.pitch,
+        20 => u8::from(game.flying) as f32,
         _ => 0.0,
     })
 }

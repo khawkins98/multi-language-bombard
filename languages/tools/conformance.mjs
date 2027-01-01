@@ -4,6 +4,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { Worker, isMainThread, parentPort } from "node:worker_threads";
 import { LEVELS, NAMES, PARTS, WASM, PHASE, SHOTS, SOUNDS, THING, loadGame, loadGraphics, loadPhysics } from "../web/load.js";
+import { WEAPONS } from "../web/weapons.js";
 import { PLAYS } from "../web/plays.js";
 
 const MAX_SLOTS = 12000;
@@ -29,13 +30,25 @@ const WASD_PLAY = {
         [230, 1, [1.5, 1.3, 2]],
     ],
 };
+const FLIGHT_PLAY = {
+    name: "jump, fly, fire down and land",
+    level: 0,
+    steps: 300,
+    input(game, tick) {
+        if (tick === 150) game.jump();
+        if (tick === 160 || tick === 210) game.jump(true);
+        if (tick >= 160 && tick < 200) game.move(0.5, 0, 1);
+        if (tick === 175) game.turn(0.15, -1.2);
+    },
+    shots: [[200, 0, [0, 1, 2]]],
+};
 const FORTS = [
     { level: 7, parts: 566, shots: 10, target: [4, 1, 9.8] },
     { level: 8, parts: 453, shots: 6, target: [0, 1, 4.3] },
     { level: 9, parts: 761, shots: 8, target: [-7, 1, 7] },
     { level: 10, parts: 433, shots: 12, target: [6, 1, 8] },
 ];
-const ALL_PLAYS = [...PLAYS, WASD_PLAY, ...FORTS.map(({ level, target }) => ({
+const ALL_PLAYS = [...PLAYS, WASD_PLAY, FLIGHT_PLAY, ...FORTS.map(({ level, target }) => ({
     name: LEVELS[level], level, steps: 320, shots: [[160, 0, target], [225, 1, target]],
 }))];
 const files = {};
@@ -138,6 +151,7 @@ async function trace({ game: language, physics, graphics, play: index }) {
     game.start(play.level);
     const hashes = [];
     for (let i = 0; i < play.steps; i++) {
+        play.input?.(game, i);
         if (play.moves) {
             for (const [at, forward, right, dx, dy] of play.moves) {
                 if (at === i) {
@@ -237,7 +251,12 @@ async function rules({ game: language }) {
 
     // WASD movement, yaw wrapping, clamping, game_start reset, game_read[15..19], and firing from a moved position.
     let drawn = null, drawnCount = 0;
-    const capture = { frame: (things, count) => { drawn = Float32Array.from(things); drawnCount = count; } };
+    let view;
+    const capture = { frame(things, count, eye, direction) {
+        drawn = Float32Array.from(things);
+        drawnCount = count;
+        view = [...direction];
+    } };
     const sounds = [];
     const mover = await newGame(language, "cpp", capture, (sound, energy, x, y, z) => sounds.push({ sound, energy, x, y, z }));
     mover.start(0);
@@ -265,7 +284,7 @@ async function rules({ game: language }) {
     check(
         wrappedPos >= -3.1415928 && wrappedPos <= 3.1415928 && wrappedPos < 0
         && wrappedNeg >= -3.1415928 && wrappedNeg <= 3.1415928 && wrappedNeg > 0
-        && near(clampedPitchHi, 0.75) && near(clampedPitchLo, -0.08),
+        && near(clampedPitchHi, 1.52) && near(clampedPitchLo, -1.42),
         "game_turn wraps yaw into [-pi, pi] and clamps pitch",
     );
     mover.start(0);
@@ -289,6 +308,12 @@ async function rules({ game: language }) {
     );
 
     settle(mover);
+    for (const turn of [2, -2]) {
+        mover.turn(0, turn);
+        mover.aimAt(0, 1.3, 2);
+        check(near(mover.read("ringY"), 1.3, 0.01) && near(mover.read("ringZ"), 2, 0.15),
+            "game_aim_at finds the cottage after looking " + (turn > 0 ? "up" : "down"));
+    }
     for (let i = 0; i < 60; i++) mover.move(0, 1); // Move +12 m right to (12, 2.5, 30)
     for (let i = 0; i < 40; i++) mover.move(1, 0); // Move +8 m forward to (12, 2.5, 22)
     check(near(mover.read("eyeX"), 12) && near(mover.read("eyeZ"), 22), "moved cannon to (12, 2.5, 22)");
@@ -299,9 +324,10 @@ async function rules({ game: language }) {
     const shotX = drawn[lastIdx], shotZ = drawn[lastIdx + 2], shotShape = drawn[lastIdx + 11], shotLook = drawn[lastIdx + 12];
     const groundNeg = drawn.subarray(13, 19);
     const groundMidDmg = drawn.subarray(19, 21);
-    const firstPartStress = drawn.subarray(6 * THING + 13, 6 * THING + 19);
-    const firstPartMid = drawn[6 * THING + 19];
-    const firstPartDmg = drawn[6 * THING + 20];
+    const first = (drawnCount - mover.read("parts")) * THING;
+    const firstPartStress = drawn.subarray(first + 13, first + 19);
+    const firstPartMid = drawn[first + 19];
+    const firstPartDmg = drawn[first + 20];
     check(
         drawn.length === drawnCount * THING && shotShape === 1 && shotLook === 7 && near(shotX, 12, 0.3) && shotZ < 20 && shotZ > 15,
         "firing after WASD movement launches from the moved muzzle",
@@ -313,10 +339,80 @@ async function rules({ game: language }) {
     );
     mover.draw({ stress: false });
     check(
-        drawn.subarray(6 * THING + 13, 6 * THING + 19).every((v) => v === -1)
-        && drawn[6 * THING + 19] === 0 && drawn[6 * THING + 20] === firstPartDmg,
+        drawn.subarray(first + 13, first + 19).every((v) => v === -1)
+        && drawn[first + 19] === 0 && drawn[first + 20] === firstPartDmg,
         "game_draw emits (-1..-1, 0, damage) on live parts when stress is off",
     );
+
+    mover.start(0);
+    settle(mover);
+    mover.jump();
+    step(mover, 20);
+    const top = mover.read("eyeY");
+    mover.jump();
+    step(mover, 30);
+    check(top > 3.7 && mover.read("eyeY") === 2.5 && !mover.read("flying"), "jump lands and cannot be repeated in midair");
+    mover.jump();
+    step(mover, 5);
+    mover.jump(true);
+    const hover = mover.read("eyeY");
+    step(mover, 10);
+    check(mover.read("flying") === 1 && mover.read("eyeY") === hover, "flight cancels jump velocity and hovers");
+    mover.move(0, 0, -1);
+    check(near(mover.read("eyeY"), hover - 0.2), "flight can descend in place");
+    for (let i = 0; i < 300; i++) mover.move(0, 0, 1);
+    mover.turn(0, -2);
+    mover.draw({});
+    const down = view[1];
+    mover.pick(1);
+    mover.draw({});
+    const wheel = drawnCount - mover.read("parts") - 2;
+    check(mover.read("eyeY") === 60 && down < -0.99 && down === view[1] && drawn[wheel * THING + 1] > 55,
+        "flight has a ceiling, carries the wheels and looks down steadily across shot types");
+    mover.jump(true);
+    step(mover, 160);
+    check(!mover.read("flying") && mover.read("eyeY") === 2.5, "leaving flight falls to the ground");
+    const launched = mover.fire();
+    mover.draw({});
+    check(launched && near(drawn[(drawnCount - 1) * THING + 1], 0.8), "steep shots start above the ground");
+    mover.jump(true);
+    mover.move(1, 0, 1);
+    mover.start(0);
+    check(!mover.read("flying") && mover.read("eyeY") === 2.5, "restart resets flight");
+
+    // A longer weapon can overwrite slots used by live, stressed parts on the previous draw.
+    const drawWeapon = () => {
+        mover.draw({ stress: true });
+        return drawn.subarray(THING, (drawnCount - mover.read("parts") - 2) * THING);
+    };
+    settle(mover);
+    const partsBeforePick = mover.read("parts"), shotsBeforePick = mover.read("shots");
+    const designs = [];
+    for (const [i, name] of SHOTS.entries()) {
+        mover.pick(i);
+        const weapon = drawWeapon(), model = WEAPONS[i].loaded;
+        // The size, finish, shape and stress fields are unaffected by aiming.
+        const matches = weapon.length === model.length && weapon.every((v, k) =>
+            Number.isFinite(v) && (k % THING < 7 || v === model[k]));
+        check(matches && mover.read("shots") === shotsBeforePick && mover.read("parts") === partsBeforePick,
+            name + " selects its weapon without spending a shot or adding physics bodies");
+        designs.push(weapon.toString());
+    }
+    mover.pick(-1);
+    check(new Set(designs).size === SHOTS.length && drawWeapon().toString() === designs[0],
+        "five distinct weapons, with the field cannon as fallback");
+    for (const name of ["Boulder", "Bomb", "Bouncy ball"]) {
+        const i = SHOTS.indexOf(name);
+        mover.start(0);
+        settle(mover);
+        mover.pick(i);
+        const fired = mover.fire();
+        const empty = drawWeapon().length === WEAPONS[i].empty.length;
+        step(mover, 60);
+        const expected = name === "Bomb" ? WEAPONS[i].empty : WEAPONS[i].loaded;
+        check(fired && empty && drawWeapon().length === expected.length && WEAPONS[i].empty.length < WEAPONS[i].loaded.length,
+            name + " disappears on firing and reloads only when ammunition remains");
+    }
 
     // Timber beam splitting and Sound::Snap on Footbridge boulder impact.
     sounds.length = 0;
@@ -339,8 +435,9 @@ async function rules({ game: language }) {
     const countStressOn = drawnCount;
     mover.draw({ stress: false });
     const drawnStressOff = Float32Array.from(drawn);
-    let damagedCount = 0, dmgPassthroughOk = countStressOn === drawnCount && countStressOn > 6;
-    for (let i = 6; i < countStressOn && dmgPassthroughOk; i++) {
+    const liveStart = countStressOn - mover.read("parts");
+    let damagedCount = 0, dmgPassthroughOk = countStressOn === drawnCount && countStressOn > liveStart;
+    for (let i = liveStart; i < countStressOn && dmgPassthroughOk; i++) {
         const base = i * THING;
         const dmgOn = drawnStressOn[base + 20];
         const dmgOff = drawnStressOff[base + 20];

@@ -6,7 +6,7 @@
 <link rel="icon" href="data:,">
 <title>Bombard in Blood, C++, Rust, Zig and JavaScript</title>
 <link rel="stylesheet" href="style.css">
-<div id="stage" data-panes="1" aria-label="Cannon view. Drag or use the arrow keys to aim, WASD to move, right-click or press Space to fire, and scroll to change shot."></div>
+<div id="stage" data-panes="1" aria-label="Cannon view. Click to look or drag. WASD to move. Space to jump, twice to toggle flight. Space rises, Shift descends. Right-click or F fires. Scroll to change shot."></div>
 
 <header>
   <div id="parts">
@@ -38,7 +38,12 @@
     <label class="tick"><input type="checkbox" id="endless"> Endless</label>
     <label class="tick"><input type="checkbox" id="sound" checked> Sound</label>
   </div>
-  <p id="hint" class="wide">Drag or arrows to aim, WASD to move, right-click or Space to fire, wheel to change shot.</p>
+  <p id="hint" class="wide"><span class="free">Click to look or drag</span><span class="captured">Esc releases mouse</span> · WASD move · <span class="grounded">Space jump, twice to fly</span><span class="airborne">Space up, Shift down, double Space to land</span> · F or right-click fires · Scroll for ammo</p>
+  <div id="motion">
+    <div id="stick" aria-label="Drag to move" role="group"><span></span></div>
+    <button id="descend" hidden>Down</button>
+    <button id="jump">Jump<small>2× Fly</small></button>
+  </div>
 </footer>
 
 <dialog id="scenarios" aria-labelledby="scenario-title">

@@ -1,6 +1,7 @@
 #include "game.hpp"
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <ranges>
 #include <span>
 
@@ -85,9 +86,18 @@ Vec3 Game::aim_dir() const {
     return {sine(yaw) * c, sine(pitch), -cosine(yaw) * c};
 }
 
-Vec3 Game::barrel_base() const { return {eye.x + sine(yaw) * 2.4f, eye.y - 1.4f, eye.z - cosine(yaw) * 2.4f}; }
+Vec3 Game::barrel_base() const {
+    const float tilt = std::min(pitch + 0.08f, 0.0f);
+    const float ahead = 2.4f * cosine(tilt) + 1.4f * sine(tilt);
+    const float rise = 2.4f * sine(tilt) - 1.4f * cosine(tilt);
+    return {eye.x + sine(yaw) * ahead, eye.y + rise, eye.z - cosine(yaw) * ahead};
+}
 
-Vec3 Game::muzzle() const { return barrel_base() + aim_dir() * 2.2f; }
+Vec3 Game::muzzle() const {
+    const Vec3 end = barrel_base() + aim_dir() * 2.2f;
+    if (end.y >= 0.8f) return end;
+    return eye + (end - eye) * ((eye.y - 0.8f) / (eye.y - end.y));
+}
 
 // Where a shot is after a time in flight, if nothing gets in the way.
 Vec3 Game::flight(float time) const {
@@ -110,13 +120,23 @@ void Game::turn(float dx, float dy) {
     yaw += dx;
     while (yaw > 3.1415927f) yaw -= 6.2831853f;
     while (yaw < -3.1415927f) yaw += 6.2831853f;
-    pitch = std::clamp(pitch + dy, -0.08f, 0.75f);
+    pitch = std::clamp(pitch + dy, -1.42f, 1.52f);
     move_ring();
 }
 
-void Game::move(float forward, float right) {
+void Game::jump(bool toggle_flight) {
+    if (toggle_flight) {
+        flying = !flying;
+        vertical_speed = 0;
+    } else if (!flying && eye.y == 2.5f) {
+        vertical_speed = 7;
+    }
+}
+
+void Game::move(float forward, float right, float up) {
+    if (flying) eye.y = std::clamp(eye.y + std::clamp(up, -1.0f, 1.0f) * 0.2f, 2.5f, 60.0f);
     const float len_sq = forward * forward + right * right;
-    if (len_sq == 0.0f) return;
+    if (len_sq == 0.0f && (!flying || up == 0)) return;
     const float scale = len_sq > 1.0f ? 1.0f / std::sqrt(len_sq) : 1.0f;
     const float step = 0.2f * scale;
     const float f = forward * step;
@@ -131,6 +151,7 @@ void Game::move(float forward, float right) {
 void Game::aim_at(Vec3 target) {
     const float speed = spec(picked).speed;
     yaw = arctangent(target.x - eye.x, eye.z - target.z);
+    if (std::abs(pitch) > 0.75f) pitch = 0.06f;
     for (int i = 0; i < 4; i++) {
         const Vec3 d = target - muzzle();
         const float flat = std::sqrt(d.x * d.x + d.z * d.z);
@@ -368,6 +389,11 @@ void Game::tick() {
     take_crushed();
     burn_fuses();
     read_poses();
+    if (!flying && (vertical_speed != 0 || eye.y > 2.5f)) {
+        vertical_speed -= 0.3f;
+        eye.y = std::max(2.5f, eye.y + vertical_speed / 60.0f);
+        if (eye.y == 2.5f) vertical_speed = 0;
+    }
     kick *= 0.88f;
     if (reload > 0) reload--;
     const float total = standing();

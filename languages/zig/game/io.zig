@@ -49,5 +49,6 @@ pub extern "env" fn phys_stress(out: [*]Stress, count: usize) void;
 pub extern "env" fn phys_ray(ax: f32, ay: f32, az: f32, bx: f32, by: f32, bz: f32, out: *Vec3) usize;
 pub extern "env" fn phys_awake() usize;
 pub extern "env" fn phys_broken() usize;
+pub extern "env" fn gfx_weapon(shot: u32, loaded: u32, out: [*]Thing, capacity: usize) usize;
 pub extern "env" fn gfx_frame(things: [*]const Thing, count: usize, camera: *const Camera) void;
 pub extern "env" fn snd_play(sound: Sound, energy: f32, x: f32, y: f32, z: f32) void;

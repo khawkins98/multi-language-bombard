@@ -1,9 +1,11 @@
 // The page: input, timing, presets, split-screen comparison and swapping the parts of the game.
 import { COLLAPSES, MEASURES, compare, compareGraphics, compareMixes, comparePhysics, idleWebGl } from "./bench.js";
+import { movement } from "./controls.js";
 import { shotsIn } from "./levels.js";
 import { openWebGl } from "./graphics.js";
 import { JS_FILES, LEVELS, NAMES, PARTS, PHASE, SHOTS, loadGame, loadGraphics, loadPhysics } from "./load.js";
 import { createSpeaker, prepare } from "./sound.js";
+import { WEAPONS } from "./weapons.js";
 
 const $ = (id) => document.getElementById(id);
 const dialogOpen = () => $("compare").open || $("scenarios").open;
@@ -59,7 +61,6 @@ let level = 0, endless = false, shot = 0;
 // settle, so each action has two times: steps since the level was built, and steps since play began.
 let steps = 0, began = null, firstShot = 0, log = [];
 let script = null; // What is still to be done again.
-const keys = new Set(); // Held WASD keys.
 
 const primary = () => panes[0];
 // A JS world may settle on a different tick. Hold the first shot and the replay
@@ -142,7 +143,7 @@ function createPaneDom(index) {
     const canvas = element("canvas", { className: "pane-view", tabIndex: index === 0 ? 0 : -1 });
     if (index === 0) {
         canvas.id = "view";
-        canvas.setAttribute("aria-label", "Cannon view. Drag or use arrow keys to aim, WASD to move, right-click or Space to fire, wheel to change shot.");
+        canvas.setAttribute("aria-label", stage.getAttribute("aria-label"));
     }
     const ring = element("div", { className: "ring", hidden: true });
     if (index === 0) ring.id = "ring";
@@ -349,6 +350,7 @@ function act(name, ...args) {
         const r = p.game[name](...args);
         if (p === primary()) result = r;
     }
+    if (name === "jump") showFlight();
     return result;
 }
 /** Something the player does, which ends any replay. */
@@ -364,11 +366,7 @@ function step(allTimes, readInput) {
         act(name, ...args);
     }
     if (script?.length === 0) script = null;
-    if (readInput && keys.size > 0) {
-        const forward = (keys.has("w") ? 1 : 0) - (keys.has("s") ? 1 : 0);
-        const right = (keys.has("d") ? 1 : 0) - (keys.has("a") ? 1 : 0);
-        if (forward !== 0 || right !== 0) player("move", forward, right);
-    }
+    if (readInput) controls.step();
     for (let i = 0; i < panes.length; i++) {
         const p = panes[i];
         const a = performance.now();
@@ -389,6 +387,7 @@ function step(allTimes, readInput) {
 const fired = (list) => list.some(({ name }) => name === "fire");
 
 function start() {
+    controls.clear();
     steps = 0;
     began = null;
     log = [];
@@ -403,6 +402,7 @@ function start() {
         p.recent.length = 0;
         p.settling = true;
     }
+    showFlight();
     say("Settling");
     showControls();
 }
@@ -412,8 +412,14 @@ function again() {
     const past = [...log, ...(script ?? [])];
     shot = firstShot;
     start();
-    // Without a shot there is nothing to watch, so only keep the aim.
-    script = fired(past) ? past : past.map((action) => ({ ...action, since: 0 }));
+    if (fired(past) || past.some(a => a.name === "jump")) {
+        // Jump height depends on elapsed ticks even before the first shot.
+        script = past;
+    } else {
+        // Restore the view and weapon before the first playable frame of a swap.
+        for (const { name, args } of past) act(name, ...args);
+        showControls();
+    }
 }
 
 // ---------------------------------------------------------------- frames
@@ -554,32 +560,26 @@ function showChoices() {
 // ---------------------------------------------------------------- input
 
 function fire() {
-    if (!ready() || settling() || !player("fire")) return;
+    if (!ready() || settling()) return;
+    controls.look();
+    if (!player("fire")) return;
     showControls();
 }
 const ready = () => panes.length > 0 && !swapping;
 
-let drag = null;
-stage.addEventListener("pointerdown", (e) => {
-    if (e.target.closest(".pane-hud")) return;
-    if (!ready()) return;
-    if (e.button === 2) {
-        e.preventDefault();
-        fire();
-        return;
-    }
-    if (e.button !== 0 && e.pointerType === "mouse") return;
-    drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
-    stage.setPointerCapture(e.pointerId);
+const flying = () => !!primary().game.read("flying");
+const controls = movement(stage, () => ready() && !dialogOpen() && !settling(), flying, player, fire);
+function showFlight() {
+    const air = flying();
+    document.body.classList.toggle("flying", air);
+    $("descend").hidden = !air;
+    $("jump").replaceChildren(air ? "Up" : "Jump", element("small", {}, air ? "2× Land" : "2× Fly"));
+}
+
+// After a pointer click, Space should jump. Keyboard users keep their button focus.
+document.addEventListener("click", e => {
+    if (e.detail && !dialogOpen() && e.target.closest("header button, footer button, footer input")) $("view")?.focus();
 });
-stage.addEventListener("pointermove", (e) => {
-    if (drag?.id !== e.pointerId || !ready()) return;
-    const k = 0.9 / Math.min(innerWidth, innerHeight);
-    player("turn", (e.clientX - drag.x) * k, (drag.y - e.clientY) * k);
-    drag.x = e.clientX;
-    drag.y = e.clientY;
-});
-for (const type of ["pointerup", "pointercancel"]) stage.addEventListener(type, (e) => { if (drag?.id === e.pointerId) drag = null; });
 
 let wheelAccum = 0, lastWheel = 0;
 stage.addEventListener("wheel", (e) => {
@@ -602,28 +602,6 @@ stage.addEventListener("wheel", (e) => {
 
 $("fire").addEventListener("pointerdown", (e) => { if (e.button === 0) fire(); });
 $("fire").addEventListener("click", (e) => { if (e.detail === 0) fire(); }); // Keyboard and assistive technology.
-
-addEventListener("keydown", (e) => {
-    if (dialogOpen() || !ready() || e.metaKey || e.ctrlKey || e.altKey) return;
-    const k = e.key.toLowerCase();
-    if (k === "w" || k === "a" || k === "s" || k === "d") {
-        if (e.target.matches('select, textarea, input:not([type="checkbox"])')) return;
-        keys.add(k);
-        e.preventDefault();
-        return;
-    }
-    if (e.target.matches("button, select, input, textarea")) return;
-    const turn = { ArrowLeft: [-0.02, 0], ArrowRight: [0.02, 0], ArrowUp: [0, 0.015], ArrowDown: [0, -0.015] }[e.key];
-    if (turn) player("turn", ...turn);
-    else if (e.key === " " && !e.repeat) fire();
-    else return;
-    e.preventDefault();
-});
-addEventListener("keyup", (e) => {
-    const k = e.key.toLowerCase();
-    if (k === "w" || k === "a" || k === "s" || k === "d") keys.delete(k);
-});
-addEventListener("blur", () => keys.clear());
 
 // Preset buttons + Custom matrix toggle
 for (const preset of PRESETS) {
@@ -696,8 +674,7 @@ function showLevel() {
 showLevel();
 $("level").addEventListener("click", () => {
     if (!ready()) return;
-    keys.clear();
-    drag = null;
+    controls.clear();
     scenarios.showModal();
     scenarios.scrollTop = 0;
 });
@@ -712,7 +689,7 @@ $("endless").addEventListener("change", (e) => {
     if (ready()) start();
 });
 SHOTS.forEach((name, i) => {
-    const b = element("button", {}, name);
+    const b = element("button", { title: WEAPONS[i].name }, name);
     b.addEventListener("click", () => {
         if (!ready()) return;
         player("pick", i);
@@ -722,7 +699,7 @@ SHOTS.forEach((name, i) => {
 });
 addEventListener("resize", resize);
 if ("ResizeObserver" in window) new ResizeObserver(resize).observe(stage);
-document.addEventListener("visibilitychange", () => { last = 0; keys.clear(); });
+document.addEventListener("visibilitychange", () => { last = 0; controls.clear(); });
 document.addEventListener("contextmenu", (e) => { if (!dialogOpen()) e.preventDefault(); });
 
 // ---------------------------------------------------------------- the comparison
@@ -731,7 +708,7 @@ const kb = (n) => (n === null ? "" : `${Math.round(n / 1000)} KB`);
 const row = (name, note, cells) => element("tr", {}, element("th", { scope: "row" }, name, element("span", {}, note)), ...cells.map((text) => element("td", {}, text)));
 
 async function openCompare() {
-    keys.clear();
+    controls.clear();
     $("compare").showModal();
     const langs = PARTS.game;
     const [games, phys, gfx] = await Promise.all([
@@ -789,7 +766,10 @@ async function runCompare() {
     run.disabled = false;
     window.results = { played, fell, drawn, mixed };
 }
-$("open").addEventListener("click", () => openCompare().catch(fail));
+$("open").addEventListener("click", e => {
+    if (e.detail) $("compare").addEventListener("close", () => $("view")?.focus(), { once: true });
+    openCompare().catch(fail);
+});
 $("run").addEventListener("click", () => runCompare().catch((e) => {
     $("how").textContent = `The timed run stopped: ${e.message}`;
     $("run").disabled = false;

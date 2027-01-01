@@ -88,6 +88,8 @@ eye: Vec3 = v(0, 2.5, 30),
 yaw: f32 = 0,
 pitch: f32 = 0.06,
 kick: f32 = 0,
+flying: bool = false,
+vertical_speed: f32 = 0,
 ring: Vec3 = .{},
 
 pub fn start(g: *Game, level: Level, free: bool) void {
@@ -157,10 +159,15 @@ pub fn direction(g: *const Game) Vec3 {
     return v(sin(g.yaw) * c, sin(g.pitch), -cos(g.yaw) * c);
 }
 pub fn base(g: *const Game) Vec3 {
-    return v(g.eye.x + sin(g.yaw) * 2.4, g.eye.y - 1.4, g.eye.z - cos(g.yaw) * 2.4);
+    const tilt = @min(g.pitch + 0.08, 0);
+    const ahead = 2.4 * cos(tilt) + 1.4 * sin(tilt);
+    const rise = 2.4 * sin(tilt) - 1.4 * cos(tilt);
+    return v(g.eye.x + sin(g.yaw) * ahead, g.eye.y + rise, g.eye.z - cos(g.yaw) * ahead);
 }
 fn muzzle(g: *const Game) Vec3 {
-    return g.base().add(g.direction().mul(2.2));
+    const tip = g.base().add(g.direction().mul(2.2));
+    if (tip.y >= 0.8) return tip;
+    return g.eye.add(tip.sub(g.eye).mul((g.eye.y - 0.8) / (g.eye.y - tip.y)));
 }
 pub fn flight(g: *const Game, time: f32) Vec3 {
     const p = g.muzzle().add(g.direction().mul(g.picked.spec().speed * time));
@@ -179,12 +186,21 @@ pub fn turn(g: *Game, dx: f32, dy: f32) void {
     g.yaw += dx;
     while (g.yaw > 3.1415927) g.yaw -= 6.2831853;
     while (g.yaw < -3.1415927) g.yaw += 6.2831853;
-    g.pitch = std.math.clamp(g.pitch + dy, -0.08, 0.75);
+    g.pitch = std.math.clamp(g.pitch + dy, -1.42, 1.52);
     g.moveRing();
 }
-pub fn move(g: *Game, forward: f32, right: f32) void {
+pub fn jump(g: *Game, toggle_flight: bool) void {
+    if (toggle_flight) {
+        g.flying = !g.flying;
+        g.vertical_speed = 0;
+    } else if (!g.flying and g.eye.y == 2.5) {
+        g.vertical_speed = 7;
+    }
+}
+pub fn move(g: *Game, forward: f32, right: f32, up: f32) void {
+    if (g.flying) g.eye.y = std.math.clamp(g.eye.y + std.math.clamp(up, -1, 1) * 0.2, 2.5, 60);
     const len = forward * forward + right * right;
-    if (len == 0) return;
+    if (len == 0 and (!g.flying or up == 0)) return;
     const scale: f32 = if (len > 1) 1 / @sqrt(len) else 1;
     const step = 0.2 * scale;
     const fw = forward * step;
@@ -198,6 +214,7 @@ pub fn move(g: *Game, forward: f32, right: f32) void {
 pub fn aimAt(g: *Game, target: Vec3) void {
     const speed = g.picked.spec().speed;
     g.yaw = math.arctangent(target.x - g.eye.x, g.eye.z - target.z);
+    if (@abs(g.pitch) > 0.75) g.pitch = 0.06;
     for (0..4) |_| {
         const d = target.sub(g.muzzle());
         const flat = @sqrt(d.x * d.x + d.z * d.z);
@@ -431,6 +448,11 @@ pub fn tick(g: *Game) void {
     g.takeCrushed();
     g.burnFuses();
     g.readPoses();
+    if (!g.flying and (g.vertical_speed != 0 or g.eye.y > 2.5)) {
+        g.vertical_speed -= 0.3;
+        g.eye.y = @max(2.5, g.eye.y + g.vertical_speed / 60);
+        if (g.eye.y == 2.5) g.vertical_speed = 0;
+    }
     g.kick *= 0.88;
     if (g.reload > 0) g.reload -= 1;
     // The score is the fraction of the original mass times height that has fallen.

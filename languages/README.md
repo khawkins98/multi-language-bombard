@@ -1,9 +1,26 @@
 # One game in five languages
 
 Compare Blood, C++, Rust, Zig and JavaScript on code size, upkeep and speed.
-Run one version or split the screen into two to four panes. Drag or use the arrows
-to aim, use WASD to move, scroll to change shot and right-click or press Space to
-fire. **Stress** shows loads on each face, bending and fatigue as the building falls.
+Run one version or split the screen into two to four panes. All panes follow
+the same controls. **Stress** shows loads on each face, bending and fatigue
+as the building falls.
+
+| Action | Mouse and keyboard | Touch |
+| --- | --- | --- |
+| Look around and aim | Click the scene to capture the mouse, Esc to release. You can also drag or use the arrow keys. | Drag the scene |
+| Walk or fly | W, A, S, D | Drag the left stick |
+| Jump | Space | Tap **Jump** |
+| Start or stop flying | Double-tap Space | Double-tap **Jump** or **Up** |
+| Rise or descend in flight | Hold Space or Shift | Hold **Up** or **Down** |
+| Fire | F, right-click or left-click with the mouse captured | Tap **Fire** |
+| Change shot | Scroll or select a shot | Tap a shot |
+
+Select **Boulder** to swap the cannon for a timber catapult, or **Grapeshot**
+for a five-barrel volley gun. Changing ammunition keeps your aim.
+
+Try flying above the star fort and looking down at its four bastions.
+Release the controls to hover. You can pass through walls and roofs.
+**Restart** returns you to the starting position.
 
 **All Zig** runs the same game, physics and graphics as the other three WebAssembly
 versions, down to the last bit. **All JS** uses the existing JavaScript renderer and
@@ -73,7 +90,7 @@ To use your own sounds, put the files in `web/` and name them at the top of
 | Folder | What is in it |
 | --- | --- |
 | `blood/`, `cpp/`, `rust/`, `zig/` | One folder for each part written in that language, and shared maths |
-| `web/` | The page, all three JavaScript modules, shaders, sound and benchmark |
+| `web/` | The page, all three JavaScript modules, weapon models, shaders, sound and benchmark |
 | `tools/` | Setup, build, checks and timings |
 
 The `Publish the language comparison` workflow publishes the page to GitHub Pages on

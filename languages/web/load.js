@@ -3,6 +3,7 @@
 // Each Wasm module has its own memory. JavaScript uses the same typed records
 // directly. Each load creates an independent instance, including in split screen.
 
+import { WEAPONS } from "./weapons.js";
 import { SHADERS } from "./shaders.js";
 
 export const NAMES = { blood: "Blood", cpp: "C++", rust: "Rust", zig: "Zig", js: "JavaScript" };
@@ -19,7 +20,7 @@ export const SHOTS = ["Iron ball", "Boulder", "Bomb", "Bouncy ball", "Grapeshot"
 export const SOUNDS = ["fire", "timber", "stone", "ground", "bounce", "snap", "crack", "blast", "glass"];
 export const PHASE = { settling: 0, playing: 1, ending: 2, finished: 3 };
 export const THING = 21;
-const READ = ["phase", "score", "stars", "shots", "bombs", "reload", "parts", "moving", "broken", "cracked", "ringX", "ringY", "ringZ", "dummies", "down", "eyeX", "eyeY", "eyeZ", "yaw", "pitch"];
+const READ = ["phase", "score", "stars", "shots", "bombs", "reload", "parts", "moving", "broken", "cracked", "ringX", "ringY", "ringZ", "dummies", "down", "eyeX", "eyeY", "eyeZ", "yaw", "pitch", "flying"];
 
 /** Starts a module from its bytes or a compiled WebAssembly.Module. `imports` receives a function that reads its memory as floats. */
 export async function open(wasm, imports) {
@@ -73,6 +74,12 @@ export async function loadGame(wasm, physics, graphics, play = () => {}) {
         }])),
         phys_snapped: (ptr) => (physics.into(floats(ptr, 3)), p.phys_snapped(world)),
         phys_ray: (ax, ay, az, bx, by, bz, ptr) => (physics.into(floats(ptr, 3)), p.phys_ray(world, ax, ay, az, bx, by, bz)),
+        gfx_weapon: (shot, loaded, ptr, capacity) => {
+            const model = loaded ? WEAPONS[shot].loaded : WEAPONS[shot].empty;
+            if (model.length > capacity * THING) throw new RangeError("Weapon exceeds drawing buffer");
+            floats(ptr, model.length).set(model);
+            return model.length / THING;
+        },
         gfx_frame: (things, count, camera) => seat.graphics.frame(floats(things, count * THING), count, floats(camera, 3), floats(camera + 12, 3), seat.options),
         snd_play: play,
     }));
@@ -89,7 +96,8 @@ export async function loadGame(wasm, physics, graphics, play = () => {}) {
         },
         drawWith: (other) => (seat.graphics = other),
         turn: (dx, dy) => x.game_turn(h, dx, dy),
-        move: (f, r) => x.game_move(h, f, r),
+        jump: (toggle = false) => x.game_jump(h, toggle ? 1 : 0),
+        move: (f, r, up = 0) => x.game_move(h, f, r, up),
         aimAt: (px, py, pz) => x.game_aim_at(h, px, py, pz),
         pick: (shot) => x.game_pick(h, shot),
         fire: () => x.game_fire(h) !== 0,
