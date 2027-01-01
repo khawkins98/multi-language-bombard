@@ -2,9 +2,9 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="description" content="One small cannon game in Blood, C++ and Rust. Swap the game, the physics or the graphics while you play, and see what changes.">
+<meta name="description" content="One small cannon game in Blood, C++, Rust, Zig and JavaScript. Swap the game, the physics or the graphics while you play, and see what changes.">
 <link rel="icon" href="data:,">
-<title>Bombard in Blood, C++ and Rust</title>
+<title>Bombard in Blood, C++, Rust, Zig and JavaScript</title>
 <link rel="stylesheet" href="style.css">
 <div id="stage" data-panes="1" aria-label="Cannon view. Drag or use the arrow keys to aim, WASD to move, right-click or press Space to fire, and scroll to change shot."></div>
 
@@ -42,14 +42,14 @@
 </footer>
 
 <dialog id="compare" aria-labelledby="compare-title">
-  <h1 id="compare-title">The same game, three times</h1>
-  <p>Each language has its own code for the game, the physics and the graphics. Given the same shots, all three agree
-    to the last bit.</p>
+  <h1 id="compare-title">The same game, five times</h1>
+  <p>The four WebAssembly versions agree to the last bit. JavaScript uses higher precision,
+    so the same shots can bring a building down differently.</p>
   <div class="scroll"><table>
-    <thead><tr><td></td><th scope="col">Blood</th><th scope="col">C++</th><th scope="col">Rust</th></tr></thead>
+    <thead><tr><td></td><th scope="col">Blood</th><th scope="col">C++</th><th scope="col">Rust</th><th scope="col">Zig</th><th scope="col">JS</th></tr></thead>
     <tbody id="results"></tbody>
   </table></div>
-  <p id="how">Times each part alone, then all three together. It takes about a minute on a laptop.</p>
+  <p id="how">Times each part alone, then all three together. This can take several minutes.</p>
   <div class="row">
     <button id="run" class="strong">Time them on this device</button>
     <button id="close">Back to the game</button>

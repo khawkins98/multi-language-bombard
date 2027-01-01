@@ -1,13 +1,19 @@
 // Loads the three parts of the game and joins them. The page, the conformance check and the benchmark all use this file.
 //
-// Each part is a WebAssembly file with memory of its own, so records that pass between them are copied here. Every
-// mix of languages pays for the same copies.
+// Each Wasm module has its own memory. JavaScript uses the same typed records
+// directly. Each load creates an independent instance, including in split screen.
 
 import { SHADERS } from "./shaders.js";
 
-export const NAMES = { blood: "Blood", cpp: "C++", rust: "Rust", js: "JavaScript" };
-/** What each part can be. All but the JavaScript graphics are files called <part>-<choice>.wasm. */
-export const PARTS = { game: ["blood", "cpp", "rust"], physics: ["blood", "cpp", "rust"], graphics: ["blood", "cpp", "rust", "js"] };
+export const NAMES = { blood: "Blood", cpp: "C++", rust: "Rust", zig: "Zig", js: "JavaScript" };
+export const WASM = ["blood", "cpp", "rust", "zig"];
+const choices = [...WASM, "js"];
+export const PARTS = { game: choices, physics: choices, graphics: choices };
+export const JS_FILES = {
+    game: ["game.js", "levels.js"],
+    physics: ["physics.js", "world.js", "shapes.js", "solver.js", "matrix.js"],
+    graphics: ["graphics.js"],
+};
 export const LEVELS = ["Cottage", "Footbridge", "Watchtower", "Siege", "Small manor", "Manor", "Great manor"];
 export const SHOTS = ["Iron ball", "Boulder", "Bomb", "Bouncy ball", "Grapeshot"];
 export const SOUNDS = ["fire", "timber", "stone", "ground", "bounce", "snap", "crack", "blast", "glass"];
@@ -38,6 +44,7 @@ export async function open(wasm, imports) {
 
 /** A physics module. Its reports go to whatever was last named with `into`. */
 export async function loadPhysics(wasm) {
+    if (wasm === "js") return (await import("./physics.js")).createPhysics();
     let target = new Float32Array(0);
     const { x, size } = await open(wasm, ({ floats }) => ({
         phys_out: (ptr, len) => target.set(floats(ptr, Math.min(len, target.length))),
@@ -55,6 +62,7 @@ const ORDERS = ["phys_reset", "phys_hold", "phys_box", "phys_chunk", "phys_trans
  * `play(sound, energy, x, y, z)` receives the sounds; `sound` is an index into SOUNDS.
  */
 export async function loadGame(wasm, physics, graphics, play = () => {}) {
+    if (wasm === "js") return (await import("./game.js")).createGame(physics, graphics, play, READ);
     const { x: p, h: world } = physics;
     const seat = { graphics, options: {} };
     const { x, size } = await open(wasm, ({ floats }) => ({
@@ -95,6 +103,7 @@ const utf8 = new TextDecoder();
 
 /** A graphics module driving a WebGL 2 context (or anything offering the same methods). */
 export async function loadGraphics(wasm, gl) {
+    if (wasm === "js") return (await import("./graphics.js")).createGraphics(gl);
     let current = null;
     const placed = new Float32Array(2);
     const objs = [null], kinds = [null], put = (obj, kind = null) => (kinds.push(kind), objs.push(obj) - 1);

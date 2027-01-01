@@ -1,10 +1,9 @@
-// Plays the same games in every implementation and checks that they agree to the last bit, then checks the rules in
+// Checks bit-exact Wasm replays, independent JavaScript replays and the rules in
 // ../CONTRACT.md one at a time. Usage: node tools/conformance.mjs
 import { readFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { Worker, isMainThread, parentPort } from "node:worker_threads";
-import { createGraphics } from "../web/graphics.js";
-import { LEVELS, NAMES, PARTS, PHASE, SHOTS, SOUNDS, THING, loadGame, loadGraphics, loadPhysics } from "../web/load.js";
+import { LEVELS, NAMES, PARTS, WASM, PHASE, SHOTS, SOUNDS, THING, loadGame, loadGraphics, loadPhysics } from "../web/load.js";
 import { PLAYS } from "../web/plays.js";
 
 const MAX_SLOTS = 12000;
@@ -33,9 +32,10 @@ const WASD_PLAY = {
 const ALL_PLAYS = [...PLAYS, WASD_PLAY];
 const files = {};
 const wasm = (name) => (files[name] ??= readFile(new URL(`../dist/${name}.wasm`, import.meta.url)).then((bytes) => WebAssembly.compile(bytes)));
-const newPhysics = async (choice) => loadPhysics(await wasm(`physics-${choice}`));
+const moduleFor = (part, choice) => choice === "js" ? "js" : wasm(`${part}-${choice}`);
+const newPhysics = async (choice) => loadPhysics(await moduleFor("physics", choice));
 const nothing = { frame() {} };
-const newGame = async (choice, physics, graphics = nothing, play) => loadGame(await wasm(`game-${choice}`), typeof physics === "string" ? await newPhysics(physics) : physics, graphics, play);
+const newGame = async (choice, physics, graphics = nothing, play) => loadGame(await moduleFor("game", choice), typeof physics === "string" ? await newPhysics(physics) : physics, graphics, play);
 
 // FNV-1a over the raw bits of everything the game sends out, to be drawn or played.
 function recorder() {
@@ -108,7 +108,10 @@ function fakeGl(onCall = () => {}, onFloat = () => {}, onStr = () => {}) {
 }
 
 const step = (game, times = 1) => { for (let i = 0; i < times; i++) { game.step(); game.rules(); } };
-const settle = (game) => { while (game.read("phase") === PHASE.settling) step(game); };
+function settle(game) {
+    for (let i = 0; i < 150 && game.read("phase") === PHASE.settling; i++) step(game);
+    if (game.read("phase") !== PHASE.playing) throw new Error("level did not settle in 150 steps");
+}
 function shoot(game, shot, target) {
     game.pick(shot);
     game.aimAt(...target);
@@ -135,6 +138,8 @@ async function trace({ game: language, physics, graphics, play: index }) {
                 }
             }
         }
+        if (i === play.shots[0][0] && (game.read("phase") !== PHASE.playing || game.read("broken") !== 0))
+            throw new Error("level failed to settle intact before the first shot");
         for (const [at, shot, target] of play.shots) if (at === i && !shoot(game, shot, target)) throw new Error(`could not fire at step ${i}`);
         step(game);
         game.draw({ width: i % 2 ? 1280 : 390, height: i % 2 ? 720 : 844, stress: i % 2 === 1, sky: [0.63, 0.75, 0.88], paint: [0.06, 0.28, 0.58] });
@@ -144,7 +149,9 @@ async function trace({ game: language, physics, graphics, play: index }) {
         }
         hashes.push(record.value());
     }
-    return { hashes, end: game.state() };
+    const end = game.state();
+    if (!Object.values(end).every(Number.isFinite)) throw new Error("non-finite game state");
+    return { hashes, end };
 }
 
 // Every check answers with a list of [passed, what it checked].
@@ -730,7 +737,7 @@ async function drawing({ graphics: choice }) {
         gl.viewport = (x, y, w, h) => { state.lastViewport = [x, y, w, h]; };
         return { gl, state };
     };
-    const newGfx = async (gl) => (choice === "js" ? createGraphics(gl) : loadGraphics(await wasm(`graphics-${choice}`), gl));
+    const newGfx = async (gl) => loadGraphics(await moduleFor("graphics", choice), gl);
 
     const { gl, state } = makeTrackedGl();
     const g = await newGfx(gl);
@@ -811,7 +818,19 @@ async function drawing({ graphics: choice }) {
     return results;
 }
 
-const CHECKS = { trace, rules, room, stands, rests, world, drawing };
+async function independent({ language }) {
+    const games = await Promise.all([0, 1, 2, 3].map(() => newGame(language, language)));
+    games.forEach((g, i) => g.start(i));
+    const before = games.map(g => JSON.stringify(g.state()));
+    settle(games[0]);
+    games[0].move(1, 1);
+    const fired = games[0].fire();
+    step(games[0], 10);
+    return [[fired && games.slice(1).every((g, i) => JSON.stringify(g.state()) === before[i + 1]),
+        "firing in one viewport leaves three other games and worlds unchanged"]];
+}
+
+const CHECKS = { independent, trace, rules, room, stands, rests, world, drawing };
 
 if (!isMainThread) {
     parentPort.on("message", async (job) => {
@@ -822,18 +841,20 @@ if (!isMainThread) {
         }
     });
 } else {
-    // Games play on C++ physics. Physics and graphics are compared by playing the C++ game on each.
-    const ourGraphics = PARTS.graphics.filter((g) => g !== "js");
     const jobs = [], groups = [];
     const compare = (title, choices) => ALL_PLAYS.forEach((play, index) => {
         const group = { title: `${title}: ${play.name}`, play, runs: choices.map((c) => ({ check: "trace", play: index, ...c })) };
         groups.push(group);
         jobs.push(...group.runs);
     });
-    compare("Games on C++ physics", PARTS.game.map((game) => ({ name: NAMES[game], game, physics: "cpp" })));
-    if (PARTS.physics.length > 1) compare("Physics", PARTS.physics.map((physics) => ({ name: NAMES[physics], game: "cpp", physics })));
-    if (ourGraphics.length > 1) compare("Graphics", ourGraphics.map((graphics) => ({ name: NAMES[graphics], game: "cpp", physics: "cpp", graphics })));
+    compare("Games on C++ physics", WASM.map((game) => ({ name: NAMES[game], game, physics: "cpp" })));
+    compare("Physics", WASM.map((physics) => ({ name: NAMES[physics], game: "cpp", physics })));
+    compare("Graphics", WASM.map((graphics) => ({ name: NAMES[graphics], game: "cpp", physics: "cpp", graphics })));
+    // Each JS configuration gets a replay of its own. Only Wasm groups compare hashes.
+    for (const [game, physics] of [["js", "cpp"], ["cpp", "js"], ["js", "js"]])
+        compare(`${NAMES[game]} on ${NAMES[physics]}`, [{ game, physics, name: "Replay" }]);
     const single = (title, list) => list.length && (groups.push({ title, runs: list }), jobs.push(...list));
+    for (const language of PARTS.game) single(`${NAMES[language]} split screen`, [{ check: "independent", language }]);
     for (const game of PARTS.game) single(`${NAMES[game]} game`, [{ check: "rules", game }, { check: "room", game }]);
     for (const physics of PARTS.physics) single(`${NAMES[physics]} physics world`, [{ check: "world", physics }]);
     single("Physics rules", [...LEVELS.map((_, level) => ({ check: "stands", physics: "cpp", level })), ...[0, 1, 2].map((level) => ({ check: "rests", physics: "cpp", level, shots: [0, 1, 3, 4] })), ...[3, 4].flatMap((level) => [0, 1, 3, 4].map((shot) => ({ check: "rests", physics: "cpp", level, shots: [shot] })))]);

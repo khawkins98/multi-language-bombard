@@ -3,6 +3,7 @@
 // Lines leave out blanks and comments. Words are names, keywords, numbers and strings, so they do not depend on how
 // the code is laid out. "Glue" is what the language needs to talk to the other parts and to the page. Build settings
 // are left out.
+import { JS_FILES } from "../web/load.js";
 import { readFile } from "node:fs/promises";
 
 const PARTS = {
@@ -32,6 +33,24 @@ const PARTS = {
         physics: ["physics/src/matrix", "physics/src/shapes", "physics/src/world", "physics/src/solver"],
         physics_glue: ["physics/src/lib"],
         graphics: ["graphics/src/lib", "graphics/src/gl"],
+    },
+    zig: {
+        prefix: (f) => `zig/${f}.zig`,
+        math: ["math"],
+        game: ["game/levels", "game/rules", "game/draw"],
+        game_glue: ["game", "game/io"],
+        physics: ["physics/matrix", "physics/shapes", "physics/world", "physics/solver"],
+        physics_glue: ["physics"],
+        graphics: ["graphics", "graphics/gl"],
+    },
+    js: {
+        prefix: (f) => `web/${f}`,
+        math: [],
+        game: JS_FILES.game,
+        game_glue: [],
+        physics: JS_FILES.physics.filter(f => f !== "physics.js"),
+        physics_glue: ["physics.js"],
+        graphics: JS_FILES.graphics,
     },
 };
 

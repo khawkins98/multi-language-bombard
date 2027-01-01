@@ -75,7 +75,7 @@ async function runSeries({ names, rounds, unused, runOne, summarise, progress, s
 }
 
 // Plays a scripted game up to step `to`, and times it in blocks from step `from`. What `onStep` returns is added up as `extra`.
-async function playShots(game, play, [from, to], onStep, clock) {
+export async function playShots(game, play, [from, to], onStep, clock) {
     const blocks = [];
     let t = clock(), extra = 0;
     for (let i = 0; i < to; i++) {

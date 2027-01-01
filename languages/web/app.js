@@ -1,7 +1,7 @@
 // The page: input, timing, presets, split-screen comparison and swapping the parts of the game.
 import { COLLAPSES, MEASURES, compare, compareGraphics, compareMixes, comparePhysics, idleWebGl } from "./bench.js";
-import { createGraphics, openWebGl } from "./graphics.js";
-import { LEVELS, NAMES, PARTS, PHASE, SHOTS, loadGame, loadGraphics, loadPhysics } from "./load.js";
+import { openWebGl } from "./graphics.js";
+import { JS_FILES, LEVELS, NAMES, PARTS, PHASE, SHOTS, loadGame, loadGraphics, loadPhysics } from "./load.js";
 import { createSpeaker, prepare } from "./sound.js";
 
 const $ = (id) => document.getElementById(id);
@@ -14,14 +14,17 @@ const PATIENCE = 1500;
 const COLOURS = {
     blood: { sky: [0.87, 0.66, 0.65], paint: [0.6, 0.06, 0.1] },
     cpp: { sky: [0.63, 0.75, 0.88], paint: [0.06, 0.28, 0.58] },
+    zig: { sky: [0.61, 0.81, 0.73], paint: [0.02, 0.38, 0.27] },
+    js: { sky: [0.77, 0.71, 0.92], paint: [0.39, 0.16, 0.67] },
     rust: { sky: [0.9, 0.77, 0.58], paint: [0.6, 0.27, 0.02] },
 };
 const PRESETS = [
-    { id: "blood", label: "All Blood", stack: { game: "blood", physics: "blood", graphics: "blood" } },
-    { id: "cpp", label: "All C++", stack: { game: "cpp", physics: "cpp", graphics: "cpp" } },
-    { id: "rust", label: "All Rust", stack: { game: "rust", physics: "rust", graphics: "rust" } },
+    ...PARTS.game.map(id => ({
+        id, label: id === "js" ? "All JS" : `All ${NAMES[id]}`, stack: { game: id, physics: id, graphics: id },
+    })),
     { id: "blood-js", label: "Blood + JS", stack: { game: "blood", physics: "blood", graphics: "js" } },
 ];
+const usesJS = p => p.chosen.game === "js" || p.chosen.physics === "js";
 const sameStack = (a, b) => a.game === b.game && a.physics === b.physics && a.graphics === b.graphics;
 const presetFor = (stack) => PRESETS.find((p) => sameStack(p.stack, stack)) ?? null;
 const stackLabel = (stack) => {
@@ -57,6 +60,9 @@ let script = null; // What is still to be done again.
 const keys = new Set(); // Held WASD keys.
 
 const primary = () => panes[0];
+// A JS world may settle on a different tick. Hold the first shot and the replay
+// clock until every viewport can accept the same input.
+const settling = () => panes.some(p => p.game.read("phase") === PHASE.settling);
 
 // ---------------------------------------------------------------- sound
 
@@ -87,11 +93,27 @@ $("sound").addEventListener("change", (e) => (e.target.checked ? wakeSound() : a
 
 const files = {};
 const fetchPart = (part, choice) => (files[`${part}-${choice}`] ??= (async () => {
-    const name = `${part}-${choice}.wasm`, response = await fetch(name);
-    if (!response.ok) throw new Error(`Could not load ${name} (${response.status}).`);
-    const bytes = await response.arrayBuffer();
+    if (choice === "js") {
+        const downloads = await Promise.all(JS_FILES[part].map(async name => {
+            const bytes = await download(name);
+            return { size: bytes.byteLength, zipped: await zippedSize(bytes) };
+        }));
+        const sum = key => downloads.reduce((n, d) => n + d[key], 0);
+        return { module: "js", size: sum("size"), zipped: downloads[0].zipped === null ? null : sum("zipped") };
+    }
+    const bytes = await download(`${part}-${choice}.wasm`);
     return { size: bytes.byteLength, zipped: await zippedSize(bytes), module: await WebAssembly.compile(bytes) };
 })());
+
+async function moduleFor(part, choice) {
+    return choice === "js" ? "js" : (await fetchPart(part, choice)).module;
+}
+
+async function download(name) {
+    const response = await fetch(name);
+    if (!response.ok) throw new Error(`Could not load ${name} (${response.status}).`);
+    return response.arrayBuffer();
+}
 
 async function zippedSize(bytes) {
     if (!("CompressionStream" in window)) return null;
@@ -101,7 +123,7 @@ async function zippedSize(bytes) {
 async function graphicsFor(pane, choice) {
     let g = pane.graphicsCache[choice];
     if (!g) {
-        g = choice === "js" ? createGraphics(pane.gl) : await loadGraphics((await fetchPart("graphics", choice)).module, pane.gl);
+        g = await loadGraphics(await moduleFor("graphics", choice), pane.gl);
         pane.graphicsCache[choice] = g;
     }
     return {
@@ -167,9 +189,9 @@ async function createPane(index, stack, withSound) {
 }
 
 async function loadPaneEngine(pane) {
-    const [g, p] = await Promise.all([fetchPart("game", pane.chosen.game), fetchPart("physics", pane.chosen.physics)]);
-    pane.physics = await loadPhysics(p.module);
-    pane.game = await loadGame(g.module, pane.physics, pane.screen, pane.withSound ? play : () => {});
+    const [g, p] = await Promise.all([moduleFor("game", pane.chosen.game), moduleFor("physics", pane.chosen.physics)]);
+    pane.physics = await loadPhysics(p);
+    pane.game = await loadGame(g, pane.physics, pane.screen, pane.withSound ? play : () => {});
 }
 
 function disposePane(pane) {
@@ -251,7 +273,7 @@ async function setPaneCount(count) {
             const p0 = primary();
             const recentSteps = p0.recent.reduce((sum, t) => sum + t.steps, 0) || 1;
             const stepMs = ((mean(p0.recent, "physics") + mean(p0.recent, "game")) * p0.recent.length) / recentSteps;
-            const canCatchUp = (count - panes.length) * steps * stepMs < PATIENCE;
+            const canCatchUp = (!fired(log) || !panes.some(usesJS)) && (count - panes.length) * steps * stepMs < PATIENCE;
             const used = panes.map((p) => p.chosen);
             while (panes.length < count) {
                 const stack = nextDistinctStack(used);
@@ -291,7 +313,9 @@ async function setPaneStack(pane, nextStack) {
         if (needEngine) {
             await loadPaneEngine(pane);
             const p0 = primary();
-            const canCatchUp = prev.physics === nextStack.physics && steps * (mean(p0.recent, "physics") + mean(p0.recent, "game")) < PATIENCE;
+            const canCatchUp = prev.physics === nextStack.physics
+                && (!fired(log) || (prev.game !== "js" && !usesJS(pane)))
+                && steps * (mean(p0.recent, "physics") + mean(p0.recent, "game")) < PATIENCE;
             if (canCatchUp) {
                 await catchUp(pane.game);
                 pane.settling = pane.game.read("phase") === PHASE.settling;
@@ -357,7 +381,7 @@ function step(allTimes, readInput) {
         }
     }
     steps++;
-    if (began === null && primary().game.read("phase") !== PHASE.settling) began = steps;
+    if (began === null && !settling()) began = steps;
 }
 
 const fired = (list) => list.some(({ name }) => name === "fire");
@@ -409,11 +433,9 @@ function tick(now) {
     const passed = last ? now - last : STEP, from = performance.now();
     last = now;
     const allTimes = panes.map(() => ({ frame: passed, steps: 0, physics: 0, game: 0, graphics: 0 }));
-    const p0 = primary();
-    const isSettling = p0.game.read("phase") === PHASE.settling;
     for (const p of panes) p.settling = p.game.read("phase") === PHASE.settling;
-    if (isSettling) {
-        for (let i = 0; i < 5 && p0.game.read("phase") === PHASE.settling && performance.now() - from < 30; i++) {
+    if (settling()) {
+        for (let i = 0; i < 5 && settling() && performance.now() - from < 30; i++) {
             step(null, false);
         }
         if (began !== null) say(script && fired(script) ? "Same shots again" : "");
@@ -491,7 +513,7 @@ function showControls() {
     const p0 = primary();
     if (!p0) return;
     const s = p0.game.state();
-    $("fire").disabled = s.phase !== PHASE.playing || (shot === BOMB && s.bombs === 0);
+    $("fire").disabled = settling() || s.phase !== PHASE.playing || (shot === BOMB && s.bombs === 0);
     const left = endless ? "" : `${s.shots} left`;
     if ($("fire").dataset.left !== left) {
         $("fire").dataset.left = left;
@@ -527,7 +549,7 @@ function showChoices() {
 // ---------------------------------------------------------------- input
 
 function fire() {
-    if (!ready() || !player("fire")) return;
+    if (!ready() || settling() || !player("fire")) return;
     showControls();
 }
 const ready = () => panes.length > 0 && !swapping;
@@ -617,7 +639,7 @@ customToggle.addEventListener("click", () => {
 });
 $("preset-bar").append(customToggle);
 
-// Custom 3-row matrix with consistent Blood, C++, Rust column order (plus JS on Graphics).
+// Use the same column order for all three parts.
 for (const [part, title] of [["game", "Game"], ["physics", "Physics"], ["graphics", "Graphics"]]) {
     const choices = PARTS[part].map((choice) => {
         const b = element("button", { ariaLabel: NAMES[choice] }, choice === "js" ? "JS" : NAMES[choice]);
@@ -680,10 +702,11 @@ async function openCompare() {
         Promise.all(langs.map((c) => fetchPart("graphics", c))),
     ]);
     if ($("results").children.length === 0) {
+        const sizeNote = games[0].zipped === null ? "uncompressed" : "gzip, per file";
         $("results").append(
-            row("Game download", "compressed WebAssembly", games.map((f) => kb(f.zipped ?? f.size))),
-            row("Physics download", "compressed WebAssembly", phys.map((f) => kb(f.zipped ?? f.size))),
-            row("Graphics download", "compressed (JavaScript is in the page)", gfx.map((f) => kb(f.zipped ?? f.size))),
+            row("Game download", sizeNote, games.map((f) => kb(f.zipped ?? f.size))),
+            row("Physics download", sizeNote, phys.map((f) => kb(f.zipped ?? f.size))),
+            row("Graphics download", sizeNote, gfx.map((f) => kb(f.zipped ?? f.size))),
         );
     }
 }
@@ -695,10 +718,10 @@ async function runCompare() {
     const langs = PARTS.game, code = {};
     for (const part of ["game", "physics", "graphics"]) {
         code[part] = {};
-        for (const choice of PARTS[part]) if (choice !== "js") code[part][choice] = (await fetchPart(part, choice)).module;
+        for (const choice of PARTS[part]) code[part][choice] = await moduleFor(part, choice);
     }
     // The graphics draw on nothing here. The live figure at the top of the page has the browser's share in it.
-    const screens = { js: createGraphics(idleWebGl()) };
+    const screens = {};
     for (const l of langs) screens[l] = await loadGraphics(code.graphics[l], idleWebGl());
     const runs = 4 * langs.length + 2 * PARTS.physics.length + 3 * PARTS.graphics.length + 2 * langs.length;
     let done = 0;
@@ -720,9 +743,9 @@ async function runCompare() {
     }
     add("Physics, collapse", "each step as the small manor comes down", fell, "collapse", "ms");
     add("Physics, rubble", "each step once it is down", fell, "rubble", "ms");
-    add("Graphics", `one frame, without WebGL's share (JavaScript: ${short(drawn.js.frame * 1000)} µs)`, drawn, "frame", "µs", 1000);
+    add("Graphics", "one frame, without WebGL's share", drawn, "frame", "µs", 1000);
     add("All three", "one step and one frame as the small manor comes down", mixed, "whole", "ms");
-    $("results").append(row("Memory", "all three, after that", langs.map((l) => `${(mixed[l].memory / 1048576).toFixed(1)} MB`)));
+    $("results").append(row("Wasm memory", "all three modules, excluding the JS heap", langs.map((l) => l === "js" ? "—" : `${(mixed[l].memory / 1048576).toFixed(1)} MiB`)));
     $("how").textContent = "Lower is better. At 60 frames a second, a frame has 16.7 ms. ± is how far apart repeats of the same test were, so ignore gaps smaller than that.";
     run.textContent = "Time them again";
     run.disabled = false;
