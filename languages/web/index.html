@@ -27,7 +27,7 @@
 
 <footer>
   <div class="row wide">
-    <label class="field"><span class="hidden">Level</span><select id="level"></select></label>
+    <button id="level" title="Choose a scenario" aria-haspopup="dialog" aria-controls="scenarios"></button>
     <button id="restart">Restart</button>
     <button id="again">Replay</button>
   </div>
@@ -40,6 +40,17 @@
   </div>
   <p id="hint" class="wide">Drag or arrows to aim, WASD to move, right-click or Space to fire, wheel to change shot.</p>
 </footer>
+
+<dialog id="scenarios" aria-labelledby="scenario-title">
+  <div class="picker-heading">
+    <h1 id="scenario-title">Choose a scenario</h1>
+    <button id="resume" autofocus>Resume</button>
+  </div>
+  <h2 id="fort-title">Forts and castles</h2>
+  <div id="forts" role="group" aria-labelledby="fort-title"></div>
+  <h2 id="building-title">Buildings and siege</h2>
+  <div id="buildings" role="group" aria-labelledby="building-title"></div>
+</dialog>
 
 <dialog id="compare" aria-labelledby="compare-title">
   <h1 id="compare-title">The same game, five times</h1>

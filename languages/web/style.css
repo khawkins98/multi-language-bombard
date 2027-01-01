@@ -283,15 +283,14 @@ td i { font-style: normal; color: var(--quiet); }
   #shots button + button { border-left: 0; }
   #shots button:last-child { grid-column: span 2; }
   footer { gap: 6px; }
-  footer button, footer select { min-height: 42px; }
+  footer button { min-height: 42px; }
   .tick { min-height: 40px; padding: 0 9px; font-size: 14px; gap: 6px; }
   #fire { width: 82px; height: 82px; font-size: 18px; }
   body[data-split="true"] header,
   body[data-split="true"] footer { padding-left: 8px; padding-right: 8px; padding-top: 6px; padding-bottom: 6px; }
   body[data-split="true"] #live { display: none; }
   body[data-split="true"] #shots button { min-height: 36px; font-size: 12px; }
-  body[data-split="true"] footer button,
-  body[data-split="true"] footer select { min-height: 38px; font-size: 13px; padding: 0 8px; }
+  body[data-split="true"] footer button { min-height: 38px; font-size: 13px; padding: 0 8px; }
   body[data-split="true"] .tick { min-height: 36px; font-size: 12px; padding: 0 7px; }
   body[data-split="true"] #fire { width: 72px; height: 72px; font-size: 16px; }
 }
@@ -335,8 +334,7 @@ td i { font-style: normal; color: var(--quiet); }
   #fire { grid-row: 1 / 3; grid-column: 3; width: 84px; height: 84px; }
 }
 @media (max-height: 460px) and (max-width: 820px) {
-  footer button, footer select, .tick { min-height: 36px; font-size: 13px; padding: 0 6px; }
-  footer select { padding-right: 28px; }
+  footer button, .tick { min-height: 36px; font-size: 13px; padding: 0 6px; }
   #shots button { padding: 0 6px; }
   #fire { width: 72px; height: 72px; }
 }
@@ -347,7 +345,7 @@ td i { font-style: normal; color: var(--quiet); }
   body[data-split="true"] footer .ticks { grid-row: 1; grid-column: 2; }
   body[data-split="true"] #shots { grid-row: 2; grid-column: 1 / 3; }
   body[data-split="true"] #fire { grid-row: 1 / 3; grid-column: 3; }
-  body[data-split="true"] footer button, body[data-split="true"] footer select {
+  body[data-split="true"] footer button {
     min-height: 36px; font-size: 13px; padding: 0 7px;
   }
   body[data-split="true"] .tick { min-height: 36px; padding: 0 6px; font-size: 13px; gap: 4px; }
@@ -362,14 +360,68 @@ td i { font-style: normal; color: var(--quiet); }
   .choices { grid-template-columns: 1.4fr 1fr 1fr 1fr 0.8fr; }
   .choices button { padding: 0; }
   footer, footer .row { gap: 4px; }
-  footer .row button, footer select, .tick, body[data-split="true"] .tick {
+  footer .row button, .tick, body[data-split="true"] .tick {
     font-size: 12px; padding: 0 4px; gap: 3px;
   }
-  footer select, body[data-split="true"] footer select { min-width: 0; width: 108px; padding-right: 20px; background-position: right 5px center; }
   #shots button { font-size: 12px; }
   #fire, body[data-split="true"] #fire { width: 64px; height: 64px; font-size: 15px; }
   #fire small { font-size: 11px; }
 }
 @media (max-width: 640px) and (max-height: 460px) {
   body:not([data-split="true"]) #scale { top: 88px; }
+  body[data-split="true"] footer .row button { padding: 0 4px; font-size: 12px; }
+}
+
+/* The sheet has one 400 × 240 preview per level, in game_start order. */
+#level {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  color: var(--live); border-color: currentColor;
+}
+#level::before {
+  content: ""; flex: none; width: 15px; height: 15px;
+  background: linear-gradient(currentColor 0 0) 0 0 / 6px 6px space;
+}
+#scenarios { width: min(940px, calc(100% - 24px)); padding-top: 0; overscroll-behavior: contain; }
+.picker-heading {
+  position: sticky; top: 0; z-index: 1; background: var(--paper);
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  padding: 14px 0; border-bottom: 1px solid var(--line);
+}
+.picker-heading h1 { margin: 0; }
+#scenarios h2 { font-size: 17px; margin: 16px 0 8px; }
+#scenarios [role="group"] { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+#scenarios [role="group"] button {
+  position: relative; display: grid; grid-template-columns: 1fr auto; align-items: baseline;
+  padding: 0; border-radius: 9px; text-align: left; scroll-margin-top: 90px;
+  white-space: normal; font-size: 15px; overflow: hidden;
+}
+.preview {
+  grid-column: 1 / -1; width: 100%; aspect-ratio: 5 / 3;
+  background: #dce5ef url("scenarios.webp") center top / 100% auto no-repeat;
+}
+#scenarios strong { margin: 9px 0 10px 10px; }
+#scenarios small { margin: 0 10px 0 4px; color: var(--quiet); font-weight: 500; white-space: nowrap; }
+#scenarios [aria-current="true"] { border-color: var(--live); box-shadow: 0 0 0 2px var(--live); }
+#scenarios [aria-current="true"]::after {
+  content: "Playing"; position: absolute; top: 6px; left: 6px; padding: 3px 7px;
+  color: white; background: var(--live); border-radius: 5px; font-size: 12px;
+}
+@media (hover: hover) {
+  #scenarios [role="group"] button:hover { border-color: var(--live); color: var(--live); }
+}
+@media (max-width: 860px) {
+  #scenarios [role="group"] button { grid-template-columns: 1fr; }
+  #scenarios strong { margin: 7px 8px 0; }
+  #scenarios small { margin: 1px 8px 7px; }
+}
+@media (max-width: 640px) {
+  #scenarios [role="group"] { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .picker-heading { padding: 10px 0; }
+  .picker-heading h1 { font-size: 20px; }
+  #resume { padding: 0 9px; font-size: 14px; min-height: 40px; }
+  #level { font-size: 14px; gap: 5px; }
+}
+@media (max-width: 374px), (max-height: 460px) {
+  #level { font-size: 12px; gap: 4px; }
+  #scenarios [role="group"] button { font-size: 13px; }
 }

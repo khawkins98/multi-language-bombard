@@ -14,7 +14,7 @@ pub const Stress = extern struct {
     damage: f32 = 0,
 };
 
-pub const Look = enum { ground, timber, brick, stone, glass, metal, dummy, shot, cart };
+pub const Look = enum { ground, timber, brick, stone, glass, metal, dummy, shot, cart, cloth };
 pub const Sound = enum(u32) { fire, timber, stone, ground, bounce, snap, crack, blast, glass };
 pub const Thing = extern struct {
     at: Vec3,

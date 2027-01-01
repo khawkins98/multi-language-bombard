@@ -21,6 +21,7 @@ pub enum Look {
     Dummy,
     Shot,
     Cart,
+    Cloth,
 }
 
 /// `stress` runs from 0 to 1, or is this to keep the thing's own colour.

@@ -10,8 +10,12 @@ as Godot or Three.js, so it draws its own graphics.
 
 **Status:** the full game is still being planned. A playable comparison is ready now,
 written in Blood, C++, Rust, Zig and JavaScript with swappable game, physics and
-graphics modules. It has seven levels, five things to fire, crash test dummies,
-a stress view and sound. The name is a working title.
+graphics modules. It has five things to fire, crash test dummies, a stress view
+and sound. The name is a working title.
+
+Select **Cottage** next to **Restart** to see all eleven scenarios. Try firing
+through the Roman fort’s gate at the timber posts under the canopy. Open the
+picker again to pause, then choose **Resume** to keep your shots and replay.
 
 ## Where to go
 

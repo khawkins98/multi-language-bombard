@@ -18,9 +18,10 @@ const Matrix = [16]f32;
 const glass = 4;
 const shot = 7;
 const tints = [_][3]f32{
-    .{ 1, 1, 1 },       .{ 1.12, 0.92, 0.68 }, .{ 1.15, 0.62, 0.5 },
-    .{ 1, 0.99, 0.95 }, .{ 0.75, 1, 1.05 },    .{ 1, 1, 1.05 },
-    .{ 1.25, 1, 0.35 }, .{ 1, 1, 1 },          .{ 0.8, 0.9, 1.1 },
+    .{ 1, 1, 1 },         .{ 1.12, 0.92, 0.68 }, .{ 1.15, 0.62, 0.5 },
+    .{ 1, 0.99, 0.95 },   .{ 0.75, 1, 1.05 },    .{ 1, 1, 1.05 },
+    .{ 1.25, 1, 0.35 },   .{ 1, 1, 1 },          .{ 0.8, 0.9, 1.1 },
+    .{ 1.1, 0.22, 0.15 },
 };
 
 fn f(i: usize) f32 {
@@ -143,7 +144,7 @@ inline fn put(dst: *Instance, src: *const Thing, paint: [3]f32) void {
         const tint = tints[if (kind >= 0 and kind < tints.len) @as(usize, @intCast(kind)) else 0];
         inline for (0..3) |i| dst[10 + i] = tint[i] * shade;
     }
-    dst[13] = if (kind == glass) 0.38 else 1;
+    dst[13] = if (kind == glass) 0.38 else if (kind == 9) -1 else 1;
     dst[14..18].* = .{ src[13], src[14], src[15], src[19] };
     dst[18..22].* = .{ src[16], src[17], src[18], src[20] };
 }

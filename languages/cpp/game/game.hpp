@@ -7,9 +7,9 @@
 #include <cstdint>
 #include <vector>
 
-enum class Material : std::uint8_t { Timber, Stone, Cart, Brick, Glass, Rubble, Dummy, Shot };
+enum class Material : std::uint8_t { Timber, Stone, Cart, Cloth, Brick, Glass, Rubble, Dummy, Shot };
 enum class ShotKind : std::uint8_t { IronBall, Boulder, Bomb, Bouncy, Grapeshot };
-enum class Level : std::uint8_t { Cottage, Footbridge, Watchtower, Siege, SmallManor, Manor, GreatManor };
+enum class Level : std::uint8_t { Cottage, Footbridge, Watchtower, Siege, SmallManor, Manor, GreatManor, RomanFort, SquareKeep, RoundCastle, StarFort };
 
 struct ShotSpec {
     float speed, radius, density, bounce, crack, shade;

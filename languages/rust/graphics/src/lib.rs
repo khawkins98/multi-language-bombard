@@ -17,7 +17,7 @@ const LOOK_GLASS: i32 = 4;
 const LOOK_SHOT: i32 = 7;
 const GLASS_ALPHA: f32 = 0.38;
 
-const TINTS: [[f32; 3]; 9] = [
+const TINTS: [[f32; 3]; 10] = [
     [1.0, 1.0, 1.0],
     [1.12, 0.92, 0.68],
     [1.15, 0.62, 0.5],
@@ -27,6 +27,7 @@ const TINTS: [[f32; 3]; 9] = [
     [1.25, 1.0, 0.35],
     [1.0, 1.0, 1.0],
     [0.8, 0.9, 1.1],
+    [1.1, 0.22, 0.15],
 ];
 
 type Mat4 = [f32; 16];
@@ -162,11 +163,11 @@ fn put_inst(dst: &mut [f32; INST], src: &[f32; THING], paint: [f32; 3]) {
     let colour = if kind == LOOK_SHOT {
         paint.map(|v| shade * 0.15 + v * 0.85)
     } else {
-        let tint = TINTS[if (0..9).contains(&kind) { kind as usize } else { 0 }];
+        let tint = TINTS[if (0..10).contains(&kind) { kind as usize } else { 0 }];
         tint.map(|v| v * shade)
     };
     dst[10..13].copy_from_slice(&colour);
-    dst[13] = if kind == LOOK_GLASS { GLASS_ALPHA } else { 1.0 };
+    dst[13] = if kind == LOOK_GLASS { GLASS_ALPHA } else if kind == 9 { -1.0 } else { 1.0 };
     dst[14..17].copy_from_slice(&src[13..16]);
     dst[17] = src[19];
     dst[18..21].copy_from_slice(&src[16..19]);

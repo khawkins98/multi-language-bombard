@@ -13,6 +13,10 @@ pub enum Level {
     SmallManor,
     Manor,
     GreatManor,
+    RomanFort,
+    SquareKeep,
+    RoundCastle,
+    StarFort,
 }
 
 const FRAME: Hold = Hold { force: 60000.0, torque: 12000.0, turn: 0.0 };
@@ -35,6 +39,10 @@ impl Level {
             4 => Level::SmallManor,
             5 => Level::Manor,
             6 => Level::GreatManor,
+            7 => Level::RomanFort,
+            8 => Level::SquareKeep,
+            9 => Level::RoundCastle,
+            10 => Level::StarFort,
             _ => Level::Siege,
         }
     }
@@ -46,6 +54,10 @@ impl Level {
             Level::SmallManor => 6,
             Level::Siege | Level::Manor => 8,
             Level::GreatManor => 12,
+            Level::RomanFort => 10,
+            Level::SquareKeep => 6,
+            Level::RoundCastle => 8,
+            Level::StarFort => 12,
         }
     }
 
@@ -65,6 +77,7 @@ impl Level {
             Level::SmallManor => manor(game, 4, 2, 2, 6),
             Level::Manor => manor(game, 6, 3, 3, 12),
             Level::GreatManor => manor(game, 8, 4, 4, 20),
+            Level::RomanFort | Level::SquareKeep | Level::RoundCastle | Level::StarFort => fort(game, self),
         }
     }
 }
@@ -100,12 +113,15 @@ fn tower(g: &mut Game, x: f32, z: f32, rows: u32) {
     for r in 0..rows {
         let y = 0.25 + r as f32 * 0.5;
         let shift = if r % 2 == 1 { 0.5 } else { 0.0 };
+        // The nine-course gate towers have two brick bands and a crenellated top.
+        let material = if rows == 9 && (r == 2 || r == 6) { Material::Brick } else { Material::Stone };
         for i in 0..4 {
+            if rows == 9 && r == 8 && i % 2 == 1 { continue; }
             let a = -1.75 + i as f32 + shift;
-            g.add_part(v3(x + a, y, z - 2.0), along_x, Material::Stone);
-            g.add_part(v3(x + 2.0, y, z + a), along_z, Material::Stone);
-            g.add_part(v3(x - a, y, z + 2.0), along_x, Material::Stone);
-            g.add_part(v3(x - 2.0, y, z - a), along_z, Material::Stone);
+            g.add_part(v3(x + a, y, z - 2.0), along_x, material);
+            g.add_part(v3(x + 2.0, y, z + a), along_z, material);
+            g.add_part(v3(x - a, y, z + 2.0), along_x, material);
+            g.add_part(v3(x - 2.0, y, z - a), along_z, material);
         }
     }
 }
@@ -454,5 +470,106 @@ fn manor(g: &mut Game, wide: usize, deep: usize, storeys: usize, dummies: usize)
             _ => v3(bay, BAY + 0.08, z + inside_z - 0.6),
         };
         dummy(g, feet);
+    }
+}
+
+// Alternate half stones at the ends. Narrow pairs of stones leave an
+// opening through two courses, with a full stone spanning it above.
+fn curtain(g: &mut Game, x: f32, z: f32, angle: f32, length: f32, count: usize, rows: usize) {
+    let width = length / (count as f32);
+    let turn = Quat { x: 0.0, y: sin(angle * 0.5), z: 0.0, w: cos(angle * 0.5) };
+    for r in 0..=rows {
+        let slit = r == 3 || r == 4;
+        let shift = !slit && r < rows && r % 2 == 1;
+        for i in 0..count + usize::from(shift) {
+            if r == rows && i % 2 == 1 { continue; }
+            let mut lo = (if shift && i > 0 { i as f32 - 0.5 } else { i as f32 }) * width;
+            let mut hi = (if i == count { count as f32 } else { i as f32 + if shift { 0.5 } else { 1.0 } }) * width;
+            if slit && i % 2 == 1 { lo += 0.12; }
+            if slit && i % 2 == 0 && i + 1 < count { hi -= 0.12; }
+            let d = (lo + hi - length) * 0.5;
+            g.add_turned_part(v3(x + d * cos(angle), ((r as f32) + 0.5) * 0.6, z - d * sin(angle)), turn, v3((hi - lo) * 0.5 - 0.005, 0.3, 0.3), Material::Stone);
+        }
+    }
+}
+
+fn turret(g: &mut Game, x: f32, z: f32) {
+    for r in 0..=11 {
+        for i in 0..12 {
+            if r == 11 && i % 2 == 1 { continue; }
+            let a = ((i as f32) + ((r % 2) as f32) * 0.5) * 0.5235988;
+            g.add_turned_part(v3(x + 1.92 * sin(a), ((r as f32) + 0.5) * 0.6, z + 1.92 * cos(a)), Quat { x: 0.0, y: sin(a * 0.5), z: 0.0, w: cos(a * 0.5) }, v3(0.46, 0.3, 0.18), Material::Stone);
+        }
+    }
+}
+
+fn platform(g: &mut Game, canopy: bool, height: f32) {
+    let mut beams = [0; 2];
+    for k in 0..2 {
+        let z = if k == 0 { -1.25 } else { 1.25 };
+        let left = post(g, -1.75, z, 3.0, 0.15);
+        let right = post(g, 1.75, z, 3.0, 0.15);
+        let beam = g.add_part(v3(0.0, 3.15, z), v3(2.0, 0.15, 0.15), Material::Timber);
+        join(left, beam, v3(-1.75, 3.0, z));
+        join(right, beam, v3(1.75, 3.0, z));
+        beams[k] = beam;
+        if canopy {
+            let pole = g.add_part(v3(0.0, 4.46, z), v3(0.1, 1.04, 0.1), Material::Timber);
+            join(beam, pole, v3(0.0, 3.3, z));
+            let sheet = g.add_part(v3(0.0, 5.54, z), v3(2.4, 0.04, 1.24), Material::Cloth);
+            nail(pole, sheet, v3(0.0, 5.5, z));
+        }
+    }
+    for i in 0..8 {
+        let x = ((i as f32) - 3.5) * 0.5;
+        let board = g.add_part(v3(x, 3.36, 0.0), v3(0.24, 0.06, 1.5), Material::Timber);
+        nail(beams[0], board, v3(x, 3.3, -1.25));
+        nail(beams[1], board, v3(x, 3.3, 1.25));
+    }
+    let mast = post(g, -1.0, -3.0, height, 0.09);
+    let flag = g.add_part(v3(0.11, height - 0.7, -3.0), v3(1.0, 0.6, 0.04), Material::Cloth);
+    nail(mast, flag, v3(-0.9, height - 0.7, -3.0));
+}
+
+fn fort(g: &mut Game, level: Level) {
+    let side = 1.5707964;
+    if level == Level::RomanFort {
+        curtain(g, 0.0, -5.0, 0.0, 16.0, 16, 5);
+        for s in [-1.0, 1.0] {
+            curtain(g, s * 7.7, 0.0, side, 9.38, 10, 5);
+            curtain(g, s * 4.8, 5.0, 0.0, 6.4, 6, 5);
+            tower(g, s * 4.0, 7.6, 9);
+        }
+        platform(g, true, 8.0);
+    } else if level == Level::SquareKeep {
+        for s in [-1.0, 1.0] {
+            curtain(g, 0.0, s * 4.0, 0.0, 10.0, 6, 13);
+            curtain(g, s * 4.7, 0.0, side, 7.38, 6, 13);
+            for x in [-4.3, 4.3] {
+                curtain(g, x, s * 4.61, 0.0, 1.4, 1, 15);
+            }
+        }
+        platform(g, false, 11.0);
+    } else if level == Level::RoundCastle {
+        for s in [-1.0, 1.0] {
+            curtain(g, 0.0, s * 5.0, 0.0, 9.64, 8, 7);
+            curtain(g, s * 7.0, 0.0, side, 5.64, 4, 7);
+            turret(g, -7.0, s * 5.0);
+            turret(g, 7.0, s * 5.0);
+        }
+        platform(g, false, 9.0);
+    } else {
+        for s in [-1.0, 1.0] {
+            curtain(g, 0.0, s * 5.0, 0.0, 6.58, 4, 5);
+            curtain(g, s * 5.0, 0.0, side, 6.58, 4, 5);
+            for t in [-1.0, 1.0] {
+                let a = s * t * 0.4;
+                curtain(g, t * 3.6, s * 5.64, side, 1.86, 2, 5);
+                curtain(g, s * 5.64, t * 3.6, 0.0, 1.86, 2, 5);
+                curtain(g, t * 5.98, s * 7.61, -a, 4.54, 4, 6);
+                curtain(g, s * 7.61, t * 5.98, a - side, 4.54, 4, 6);
+            }
+        }
+        platform(g, false, 7.0);
     }
 }

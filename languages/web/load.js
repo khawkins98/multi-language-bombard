@@ -14,7 +14,7 @@ export const JS_FILES = {
     physics: ["physics.js", "world.js", "shapes.js", "solver.js", "matrix.js"],
     graphics: ["graphics.js"],
 };
-export const LEVELS = ["Cottage", "Footbridge", "Watchtower", "Siege", "Small manor", "Manor", "Great manor"];
+export const LEVELS = ["Cottage", "Footbridge", "Watchtower", "Siege", "Small manor", "Manor", "Great manor", "Roman fort", "Square keep", "Round castle", "Star fort"];
 export const SHOTS = ["Iron ball", "Boulder", "Bomb", "Bouncy ball", "Grapeshot"];
 export const SOUNDS = ["fire", "timber", "stone", "ground", "bounce", "snap", "crack", "blast", "glass"];
 export const PHASE = { settling: 0, playing: 1, ending: 2, finished: 3 };

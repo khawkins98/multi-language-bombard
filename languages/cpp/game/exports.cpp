@@ -21,6 +21,10 @@ Level level_from(int i) {
         case 4: return Level::SmallManor;
         case 5: return Level::Manor;
         case 6: return Level::GreatManor;
+        case 7: return Level::RomanFort;
+        case 8: return Level::SquareKeep;
+        case 9: return Level::RoundCastle;
+        case 10: return Level::StarFort;
         default: return Level::Siege;
     }
 }

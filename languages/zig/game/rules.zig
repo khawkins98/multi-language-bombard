@@ -10,7 +10,7 @@ const List = std.ArrayListUnmanaged;
 const alloc = std.heap.wasm_allocator;
 const Game = @This();
 
-pub const Level = enum { cottage, bridge, tower, siege, small, manor, great };
+pub const Level = enum { cottage, bridge, tower, siege, small, manor, great, roman, keep, castle, star };
 pub const Shot = enum {
     iron,
     boulder,
@@ -34,6 +34,7 @@ pub const Material = enum {
     timber,
     stone,
     cart,
+    cloth,
     brick,
     glass,
     rubble,
@@ -44,6 +45,7 @@ pub const Material = enum {
     fn spec(m: Material) Spec {
         return switch (m) {
             .timber => .{ .density = 600, .friction = 0.5, .strength = 200000, .shade = 0.62, .look = .timber },
+            .cloth => .{ .density = 80, .friction = 0.5, .strength = 5000, .shade = 0.9, .look = .cloth },
             .cart => .{ .density = 333, .friction = 0.6, .strength = 400000, .shade = 0.42, .look = .cart },
             .brick => .{ .density = 1800, .friction = 0.7, .strength = 150000, .shade = 0.7, .look = .brick },
             .glass => .{ .density = 1000, .friction = 0.4, .strength = 5000, .shade = 0.8, .look = .glass },
@@ -113,6 +115,10 @@ pub fn start(g: *Game, level: Level, free: bool) void {
             .small => 6,
             .siege, .manor => 8,
             .great => 12,
+            .roman => 10,
+            .keep => 6,
+            .castle => 8,
+            .star => 12,
         },
     };
     levels.build(g, level);

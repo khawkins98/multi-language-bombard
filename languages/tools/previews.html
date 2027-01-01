@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Bombard scenario previews</title>
+<p>Save the sheet in languages/web/ after changing the levels.</p>
+<a download="scenarios.webp">Preparing previews…</a>
+<canvas style="display:block;width:360px"></canvas>
+<script type="module">
+import { LEVELS, THING, loadGame, loadPhysics } from "../web/load.js";
+import { createGraphics, openWebGl } from "../web/graphics.js";
+
+// Eye and target for each layout, in level order. Look down on the bastions
+// so the shape of the star is visible at thumbnail size.
+const views = [
+    [[5, 5, 8], [0, 1.8, 0]],
+    [[7, 9, 15], [0, 3, -2]],
+    [[8, 10, 14], [0, 5, 0]],
+    [[12, 21, 29], [-1, 3, -4]],
+    [[7, 9, 12], [0, 3, -1]],
+    [[11, 14, 17], [0, 4, -2]],
+    [[15, 19, 22], [0, 5, -3]],
+    [[9, 14, 21], [0, 2, 2]],
+    [[10, 13, 17], [0, 4.5, 0]],
+    [[10, 14, 22], [0, 3, 0]],
+    [[4, 28, 12], [0, 1, 0]],
+];
+const width = 400, height = 240;
+const sheet = document.querySelector("canvas");
+sheet.width = width;
+sheet.height = height * LEVELS.length;
+const context = sheet.getContext("2d");
+const canvas = Object.assign(document.createElement("canvas"), { width: width * 2, height: height * 2 });
+const screen = createGraphics(openWebGl(canvas));
+const game = await loadGame("js", await loadPhysics("js"), {
+    frame(things, count, camera, aim, { level }) {
+        const [eye, target] = views[level];
+        const direction = target.map((x, i) => x - eye[i]);
+        const length = Math.hypot(...direction);
+        // Keep the ground and omit the five parts of the cannon.
+        things.copyWithin(5 * THING, 0, THING);
+        screen.frame(things.subarray(5 * THING), count - 5, eye, direction.map(x => x / length),
+            { width: canvas.width, height: canvas.height, sky: [0.76, 0.87, 1], paint: [0, 0, 0] });
+        context.drawImage(canvas, 0, level * height, width, height);
+    },
+});
+LEVELS.forEach((name, level) => {
+    game.start(level);
+    game.draw({ level });
+});
+const link = document.querySelector("a");
+link.href = sheet.toDataURL("image/webp", 0.9);
+link.textContent = "Download scenarios.webp";
+</script>
+</html>

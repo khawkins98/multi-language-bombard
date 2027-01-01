@@ -5,7 +5,7 @@
 #include <cstdint>
 
 enum class Shape : std::uint8_t { Box, Ball };
-enum class Look : std::uint8_t { Ground, Timber, Brick, Stone, Glass, Metal, Dummy, Shot, Cart };
+enum class Look : std::uint8_t { Ground, Timber, Brick, Stone, Glass, Metal, Dummy, Shot, Cart, Cloth };
 
 // One thing to draw.
 // `stress` runs from 0 to 1, or is this to keep the thing's own colour.

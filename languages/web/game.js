@@ -12,6 +12,7 @@ const shots = [
 ];
 const materials = {
     timber: { density: 600, friction: 0.5, strength: 200000, shade: 0.62, look: 1 },
+    cloth:  { density: 80, friction: 0.5, strength: 5000, shade: 0.9, look: 9 },
     cart:   { density: 333, friction: 0.6, strength: 400000, shade: 0.42, look: 8 },
     brick:  { density: 1800, friction: 0.7, strength: 150000, shade: 0.7, look: 2 },
     glass:  { density: 1000, friction: 0.4, strength: 5000, shade: 0.8, look: 4 },

@@ -84,7 +84,7 @@ A thing is 21 floats:
 | 7..9 | `half` | Half extents `(hx, hy, hz)` (radius repeated for a ball) |
 | 10 | `shade` | Material shade multiplier |
 | 11 | `shape` | `0` box, `1` ball |
-| 12 | `look` | `0` ground, `1` timber, `2` brick, `3` stone, `4` glass, `5` metal, `6` dummy, `7` shot, `8` cart |
+| 12 | `look` | `0` ground, `1` timber, `2` brick, `3` stone, `4` glass, `5` metal, `6` dummy, `7` shot, `8` cart, `9` cloth |
 | 13..15 | `stress_neg` | Local surface stress on the `-X, -Y, -Z` faces, or `(-1, -1, -1)` to keep the thing's own colour |
 | 16..18 | `stress_pos` | Local surface stress on the `+X, +Y, +Z` faces, or `(-1, -1, -1)` to keep the thing's own colour |
 | 19 | `stress_mid` | Internal mid-span flexural/shear stress along the longest local axis (`0` when stress view is off) |
@@ -140,15 +140,40 @@ When `stress == 0`, every live part sends `(-1, -1, -1)` for `stress_neg` and
 | 4 | Small manor | 6 | 6 | 1,226 |
 | 5 | Manor | 8 | 12 | 2,832 |
 | 6 | Great manor | 12 | 20 | 5,228 |
+| 7 | Roman fort | 10 | 0 | 566 |
+| 8 | Square keep | 6 | 0 | 453 |
+| 9 | Round castle | 8 | 0 | 761 |
+| 10 | Star fort | 12 | 0 | 433 |
 
 Any other number is the siege. The manors are brick walls with mortar joints, glass
 windows, floors of boards on girders and posts, and a flat roof with a parapet.
+
+The scenario picker pauses every pane. Choosing a different layout starts it in
+all panes with the current stacks, shot and free play setting. Closing the picker
+or choosing the current layout resumes the game.
+
+The forts start without overlapping parts. The stone walls use no mortar.
+Curtain walls have courses 0.6 m high and 0.6 m deep. They alternate full and
+half end stones, leave arrow slits on courses four and five, and finish with
+alternating merlons.
+
+- Two square towers with brick bands flank the Roman fort’s gate.
+- The square keep has tall straight walls and square buttresses.
+- The round castle has four corner towers. Each full course has twelve stones
+  0.36 m deep, offset by half a stone from the course below.
+- The star fort has four pointed bastions.
+
+Inside each fort, four timber posts carry a boarded platform and a separate
+mast carries a flag. The Roman fort also has a canopy over the platform.
+Flags and canopies are rigid cloth panels with breakable attachments.
+The shader draws stripes and a woven pattern on them.
 
 ### Materials
 
 | Material | Density (kg/m³) | Friction | Strength (N) | Shade | Look |
 | --- | ---: | ---: | ---: | ---: | --- |
 | Timber | 600 | 0.5 | 200,000 | 0.62 | Timber |
+| Cloth | 80 | 0.5 | 5,000 | 0.90 | Cloth |
 | Cart | 333 | 0.6 | 400,000 | 0.42 | Cart |
 | Brick | 1,800 | 0.7 | 150,000 | 0.70 | Brick |
 | Glass | 1,000 | 0.4 | 5,000 | 0.80 | Glass |
@@ -603,7 +628,7 @@ instance record per drawn thing:
 | 2 | 0..2 / 0 | `vec3` (`iPos`) | World position |
 | 3 | 3..6 / 12 | `vec4` (`iTurn`) | Orientation quaternion |
 | 4 | 7..9 / 28 | `vec3` (`iSize`) | Half extents |
-| 5 | 10..13 / 40 | `vec4` (`iColour`) | Base material RGBA: tint times shade, or `0.15 * shade + 0.85 * paint` for shots; alpha `0.38` for glass, `1.0` otherwise |
+| 5 | 10..13 / 40 | `vec4` (`iColour`) | Base material RGBA: tint times shade, or `0.15 * shade + 0.85 * paint` for shots; alpha `0.38` for glass, `-1.0` to mark opaque cloth for the shader, `1.0` otherwise |
 | 6 | 14..17 / 56 | `vec4` (`iStressNeg`) | `(-X, -Y, -Z)` face stresses (`thing[13..15]`) and `stress_mid` (`thing[19]`) |
 | 7 | 18..21 / 72 | `vec4` (`iStressPos`) | `(+X, +Y, +Z)` face stresses (`thing[16..18]`) and `damage` (`thing[20]`) |
 

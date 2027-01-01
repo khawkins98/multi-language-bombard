@@ -2,7 +2,7 @@ namespace bombard
 
 /// Everything the game decides. Nothing in this file draws.
 @derive(Copy, Eq)
-pub enum Material { Timber, Stone, Cart, Brick, Glass, Rubble, Dummy, Shot(ShotKind) }
+pub enum Material { Timber, Stone, Cart, Cloth, Brick, Glass, Rubble, Dummy, Shot(ShotKind) }
 
 @derive(Copy)
 pub struct MaterialSpec {
@@ -16,6 +16,7 @@ pub struct MaterialSpec {
 pub fn Material.spec(m: Material) -> MaterialSpec {
     match m {
         .Timber => MaterialSpec { density: 600.0, friction: 0.5, strength: 200000.0, shade: 0.62, look: .Timber }
+        .Cloth => MaterialSpec { density: 80.0, friction: 0.5, strength: 5000.0, shade: 0.9, look: .Cloth }
         .Cart => MaterialSpec { density: 333.0, friction: 0.6, strength: 400000.0, shade: 0.42, look: .Cart }
         .Brick => MaterialSpec { density: 1800.0, friction: 0.7, strength: 150000.0, shade: 0.7, look: .Brick }
         .Glass => MaterialSpec { density: 1000.0, friction: 0.4, strength: 5000.0, shade: 0.8, look: .Glass }
