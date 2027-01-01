@@ -29,7 +29,7 @@ jobs:
           "$EMSDK/emsdk" activate 5.0.7
           rustup toolchain install 1.94.0 --profile default --target wasm32-unknown-unknown
           rustup default 1.94.0
-      - name: Build, then check that all three agree
+      - name: Build and check all five implementations
         run: |
           languages/tools/setup.sh
           languages/tools/build.sh

@@ -9,13 +9,13 @@ Bombard is also an excuse to learn how a small game works without an engine such
 as Godot or Three.js, so it draws its own graphics.
 
 **Status:** the full game is still being planned. A playable comparison is ready now,
-written three times in Blood, C++ and Rust with swappable game, physics and graphics modules:
-seven levels, five things to fire, crash test dummies, a stress view and sound. The name is a
-working title.
+written in Blood, C++, Rust, Zig and JavaScript with swappable game, physics and
+graphics modules. It has seven levels, five things to fire, crash test dummies,
+a stress view and sound. The name is a working title.
 
 ## Where to go
 
-- [One game, three languages](languages/README.md): run the playable version, and see how the
+- [One game, five languages](languages/README.md): run the playable version, and see how the
   languages compare.
 - [Design](docs/design.md): how the game plays, how it is built and the order of work.
   It is proposed, not yet approved.

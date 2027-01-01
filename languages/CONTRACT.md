@@ -1,21 +1,25 @@
 # What every implementation does
 
-The game has three parts, and each is a WebAssembly file of its own: `game`, `physics`
-and `graphics`. Any choice for one part works with any choice for the others. This page is
+Each of `game`, `physics` and `graphics` is a separate Wasm or JavaScript module.
+Any choice for one part works with any choice for the others. This page is
 the specification. `tools/conformance.mjs` checks it.
 
 | Part | Must agree to the last bit | Goes its own way |
 | --- | --- | --- |
-| Game | Blood, C++ and Rust | |
-| Physics | Blood, C++ and Rust | |
-| Graphics | Blood, C++ and Rust | JavaScript |
+| Game | Blood, C++, Rust and Zig | JavaScript |
+| Physics | Blood, C++, Rust and Zig | JavaScript |
+| Graphics | Blood, C++, Rust and Zig | JavaScript |
 
-Every module has its own memory. `web/load.js` joins them and copies the records that pass
-between them, so every mix pays the same toll. All numbers are 32-bit floats or integers;
+JavaScript follows the same rules and record layouts, using ordinary numbers internally
+and `Float32Array` records at the boundaries. Rounding can change the outcome of a collapse.
+Test the rules, finite outputs and successful replays separately from the Wasm hashes.
+
+`web/load.js` connects the parts. Each Wasm module has its own linear memory.
+In the Wasm interface, all numbers except handles are 32-bit floats or integers.
 `h` is the 64-bit handle from the module's `_new` function. Pointers are into the memory of
 the module that makes or receives the call. Lengths, unless noted, count records.
 
-Every module keeps all mutable state inside the instance behind `h` and uses no shared
+Every module keeps mutable state inside its instance and uses no shared
 mutable globals across instances, so 1 to 4 independent stacks can run side by side.
 
 ## The game
@@ -289,9 +293,16 @@ Rules:
 
 ### Solver and interface stress specification
 
-Blood, C++ and Rust use one scalar soft-constraint solver, so that they agree to the last
+Blood, C++, Rust and Zig use one scalar soft-constraint solver, so that they agree to the last
 bit. Every joint and contact is a stiff, damped spring solved sequentially with warm
 starting across **6 substeps** per 1/60 s step (`kSub = 1 / 360`, `kPerSub = 360`).
+
+JavaScript follows the same order of contacts, joints and substeps using
+double precision internally. Changing how a solver stores its working data
+must preserve its own replay results, including the impulses carried between
+steps. A weld or limb can connect a sleeping part to a new one. Growing the
+working buffers for unrelated parts must leave both endpoints' motion
+unchanged. Keep the same single-precision reports at the module boundaries.
 
 Given frequency `hertz` and damping ratio `damping`, the softness parameters are computed
 in f32 as:
@@ -544,7 +555,7 @@ its coming step, which is what stops it passing through a pane.
 | A part is still below | 0.06 m/s, for its fastest corner, for 0.5 s |
 
 The order of floating-point sums matters as well, so change the C++ first and compare the
-other two with it line by line.
+other compiled versions with it line by line.
 
 ## Graphics
 
@@ -571,7 +582,7 @@ textures and other objects are numbers there.
 
 No extra `graphics` ABI functions are needed for 2-to-4 tiled viewports:
 
-- Every graphics module (Blood, C++, Rust and JavaScript) keeps all WebGL handles,
+- Every graphics module (Blood, C++, Rust, Zig and JavaScript) keeps all WebGL handles,
   buffers, shadow maps and the last `view` matrix inside the instance returned by
   `gfx_new()` / `createGraphics(gl)`.
 - At the end of `gfx_frame`, framebuffer `0` is bound, `POLYGON_OFFSET_FILL` and `BLEND`
@@ -584,7 +595,7 @@ No extra `graphics` ABI functions are needed for 2-to-4 tiled viewports:
 
 ### GPU instance buffer and local surface-area stress rendering
 
-Every graphics module (Blood, C++, Rust and JavaScript) builds a 22-float (88-byte)
+Every graphics module (Blood, C++, Rust, Zig and JavaScript) builds a 22-float (88-byte)
 instance record per drawn thing:
 
 | Location | Offsets (floats / bytes) | Type | Meaning |
@@ -642,8 +653,8 @@ its own, so all graphics modules share them.
 
 ## Sine, cosine and arctangent
 
-C libraries differ in the last bit, so each language works these out itself, in 32-bit
-floats and in the order written.
+C libraries differ in the last bit, so each Wasm version works these out itself in
+32-bit floats and in the order written. JavaScript uses `Math`.
 
 **Sine and cosine of x.** With k the whole number at or below `0.63661977x + 0.5`, take
 `r = (x - 1.5707964k) + 4.371139e-8 * k` and `s = r^2`. Let q be k for the sine or k + 1

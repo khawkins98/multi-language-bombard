@@ -36,11 +36,22 @@ const SUN = unit([0.45, 0.75, 0.5]);
 const LIGHT = times(ortho(34, 1, 140), look([-2 + SUN[0] * 70, 2 + SUN[1] * 70, 4 + SUN[2] * 70], SUN.map((v) => -v)));
 
 /** The four sides of the view, and how far a thing at the edge may reach. */
-function sides(m) {
-    return [[1, 0], [-1, 0], [1, 1], [-1, 1]].map(([sign, row]) => {
-        const p = [m[3] + sign * m[row], m[7] + sign * m[4 + row], m[11] + sign * m[8 + row], m[15] + sign * m[12 + row]];
-        return [...p, Math.sqrt(dot(p, p))];
-    });
+function sides(m, planes) {
+    for (let i = 0; i < 4; i++) {
+        const row = i >> 1, sign = i % 2 ? -1 : 1, at = i * 5;
+        const x = planes[at] = m[3] + sign * m[row];
+        const y = planes[at + 1] = m[7] + sign * m[4 + row];
+        const z = planes[at + 2] = m[11] + sign * m[8 + row];
+        planes[at + 3] = m[15] + sign * m[12 + row];
+        planes[at + 4] = Math.sqrt(x * x + y * y + z * z);
+    }
+}
+
+function visible(planes, x, y, z, reach) {
+    for (let i = 0; i < 20; i += 5) {
+        if (planes[i] * x + planes[i + 1] * y + planes[i + 2] * z + planes[i + 3] < -reach * planes[i + 4]) return false;
+    }
+    return true;
 }
 
 // ---------------------------------------------------------------- mesh: a unit cube, then a unit sphere
@@ -112,6 +123,9 @@ export function createGraphics(gl) {
     }
 
     let room = 0, list = new Float32Array(0), view = new Float32Array(16);
+    const planes = new Float64Array(20);
+    const groups = [[], [], [], [], []]; // Hidden boxes, boxes, hidden balls, balls, glass.
+    let distance = new Float32Array(0);
 
     function draw(first, count, from, n) {
         if (n === 0) return;
@@ -153,15 +167,15 @@ export function createGraphics(gl) {
             // Keep about the same width in view on a tall phone as on a wide screen, within reason.
             const halfTan = Math.min(Math.max(0.62 / aspect, 0.42), 0.85);
             view = times(perspective(halfTan, aspect, 0.1, 400), look(eye, direction));
-            const edges = sides(view);
+            sides(view, planes);
 
             // What is out of view can still throw a shadow into it, so it is kept, ahead of its own kind in the list.
-            const groups = [[], [], [], [], []]; // Hidden boxes, boxes, hidden balls, balls, glass.
-            const distance = new Float32Array(count);
+            for (const group of groups) group.length = 0;
+            if (distance.length < count) distance = new Float32Array(count * 2);
             for (let i = 0; i < count; i++) {
                 const k = i * THING, x = things[k], y = things[k + 1], z = things[k + 2];
                 const reach = Math.sqrt(things[k + 7] ** 2 + things[k + 8] ** 2 + things[k + 9] ** 2);
-                const seen = edges.every((p) => p[0] * x + p[1] * y + p[2] * z + p[3] >= -reach * p[4]);
+                const seen = visible(planes, x, y, z, reach);
                 if (things[k + 12] === LOOK.glass) {
                     if (!seen) continue;
                     distance[i] = (x - eye[0]) ** 2 + (y - eye[1]) ** 2 + (z - eye[2]) ** 2;

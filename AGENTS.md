@@ -9,7 +9,7 @@ is proposed, not approved: do not start on that game until Ken approves it. Code
 `spike/phone-test` branch is a throwaway test, not the start of the game.
 
 Ken asked for the comparison in `languages/` separately, so work on it does not wait for
-the design. Keep its three versions the same: change `languages/CONTRACT.md` first, then all
-three, then run the checks in [languages/README.md](languages/README.md#change-it).
+the design. Keep the versions in sync. Change `languages/CONTRACT.md` first, then every
+implementation, then run the checks in [languages/README.md](languages/README.md#change-it).
 
 Do not push, publish or create a remote unless Ken asks.
