@@ -4,6 +4,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { Worker, isMainThread, parentPort } from "node:worker_threads";
 import { LEVELS, NAMES, PARTS, WASM, PHASE, SHOTS, SOUNDS, THING, loadGame, loadGraphics, loadPhysics } from "../web/load.js";
+import { WEAPONS } from "../web/weapons.js";
 import { PLAYS } from "../web/plays.js";
 
 const MAX_SLOTS = 12000;
@@ -317,9 +318,10 @@ async function rules({ game: language }) {
     const shotX = drawn[lastIdx], shotZ = drawn[lastIdx + 2], shotShape = drawn[lastIdx + 11], shotLook = drawn[lastIdx + 12];
     const groundNeg = drawn.subarray(13, 19);
     const groundMidDmg = drawn.subarray(19, 21);
-    const firstPartStress = drawn.subarray(6 * THING + 13, 6 * THING + 19);
-    const firstPartMid = drawn[6 * THING + 19];
-    const firstPartDmg = drawn[6 * THING + 20];
+    const first = (drawnCount - mover.read("parts")) * THING;
+    const firstPartStress = drawn.subarray(first + 13, first + 19);
+    const firstPartMid = drawn[first + 19];
+    const firstPartDmg = drawn[first + 20];
     check(
         drawn.length === drawnCount * THING && shotShape === 1 && shotLook === 7 && near(shotX, 12, 0.3) && shotZ < 20 && shotZ > 15,
         "firing after WASD movement launches from the moved muzzle",
@@ -331,8 +333,8 @@ async function rules({ game: language }) {
     );
     mover.draw({ stress: false });
     check(
-        drawn.subarray(6 * THING + 13, 6 * THING + 19).every((v) => v === -1)
-        && drawn[6 * THING + 19] === 0 && drawn[6 * THING + 20] === firstPartDmg,
+        drawn.subarray(first + 13, first + 19).every((v) => v === -1)
+        && drawn[first + 19] === 0 && drawn[first + 20] === firstPartDmg,
         "game_draw emits (-1..-1, 0, damage) on live parts when stress is off",
     );
 
@@ -358,7 +360,8 @@ async function rules({ game: language }) {
     const down = view[1];
     mover.pick(1);
     mover.draw({});
-    check(mover.read("eyeY") === 60 && down < -0.99 && down === view[1] && drawn[4 * THING + 1] > 55,
+    const wheel = drawnCount - mover.read("parts") - 2;
+    check(mover.read("eyeY") === 60 && down < -0.99 && down === view[1] && drawn[wheel * THING + 1] > 55,
         "flight has a ceiling, carries the wheels and looks down steadily across shot types");
     mover.jump(true);
     step(mover, 160);
@@ -370,6 +373,40 @@ async function rules({ game: language }) {
     mover.move(1, 0, 1);
     mover.start(0);
     check(!mover.read("flying") && mover.read("eyeY") === 2.5, "restart resets flight");
+
+    // A longer weapon can overwrite slots used by live, stressed parts on the previous draw.
+    const drawWeapon = () => {
+        mover.draw({ stress: true });
+        return drawn.subarray(THING, (drawnCount - mover.read("parts") - 2) * THING);
+    };
+    settle(mover);
+    const partsBeforePick = mover.read("parts"), shotsBeforePick = mover.read("shots");
+    const designs = [];
+    for (const [i, name] of SHOTS.entries()) {
+        mover.pick(i);
+        const weapon = drawWeapon(), model = WEAPONS[i].loaded;
+        // The size, finish, shape and stress fields are unaffected by aiming.
+        const matches = weapon.length === model.length && weapon.every((v, k) =>
+            Number.isFinite(v) && (k % THING < 7 || v === model[k]));
+        check(matches && mover.read("shots") === shotsBeforePick && mover.read("parts") === partsBeforePick,
+            name + " selects its weapon without spending a shot or adding physics bodies");
+        designs.push(weapon.toString());
+    }
+    mover.pick(-1);
+    check(new Set(designs).size === SHOTS.length && drawWeapon().toString() === designs[0],
+        "five distinct weapons, with the field cannon as fallback");
+    for (const name of ["Boulder", "Bomb", "Bouncy ball"]) {
+        const i = SHOTS.indexOf(name);
+        mover.start(0);
+        settle(mover);
+        mover.pick(i);
+        const fired = mover.fire();
+        const empty = drawWeapon().length === WEAPONS[i].empty.length;
+        step(mover, 60);
+        const expected = name === "Bomb" ? WEAPONS[i].empty : WEAPONS[i].loaded;
+        check(fired && empty && drawWeapon().length === expected.length && WEAPONS[i].empty.length < WEAPONS[i].loaded.length,
+            name + " disappears on firing and reloads only when ammunition remains");
+    }
 
     // Timber beam splitting and Sound::Snap on Footbridge boulder impact.
     sounds.length = 0;
@@ -392,8 +429,9 @@ async function rules({ game: language }) {
     const countStressOn = drawnCount;
     mover.draw({ stress: false });
     const drawnStressOff = Float32Array.from(drawn);
-    let damagedCount = 0, dmgPassthroughOk = countStressOn === drawnCount && countStressOn > 6;
-    for (let i = 6; i < countStressOn && dmgPassthroughOk; i++) {
+    const liveStart = countStressOn - mover.read("parts");
+    let damagedCount = 0, dmgPassthroughOk = countStressOn === drawnCount && countStressOn > liveStart;
+    for (let i = liveStart; i < countStressOn && dmgPassthroughOk; i++) {
         const base = i * THING;
         const dmgOn = drawnStressOn[base + 20];
         const dmgOff = drawnStressOff[base + 20];

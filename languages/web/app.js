@@ -5,6 +5,7 @@ import { shotsIn } from "./levels.js";
 import { openWebGl } from "./graphics.js";
 import { JS_FILES, LEVELS, NAMES, PARTS, PHASE, SHOTS, loadGame, loadGraphics, loadPhysics } from "./load.js";
 import { createSpeaker, prepare } from "./sound.js";
+import { WEAPONS } from "./weapons.js";
 
 const $ = (id) => document.getElementById(id);
 const dialogOpen = () => $("compare").open || $("scenarios").open;
@@ -682,7 +683,7 @@ $("endless").addEventListener("change", (e) => {
     if (ready()) start();
 });
 SHOTS.forEach((name, i) => {
-    const b = element("button", {}, name);
+    const b = element("button", { title: WEAPONS[i].name }, name);
     b.addEventListener("click", () => {
         if (!ready()) return;
         player("pick", i);

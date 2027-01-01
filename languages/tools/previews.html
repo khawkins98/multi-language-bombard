@@ -32,20 +32,21 @@ const context = sheet.getContext("2d");
 const canvas = Object.assign(document.createElement("canvas"), { width: width * 2, height: height * 2 });
 const screen = createGraphics(openWebGl(canvas));
 const game = await loadGame("js", await loadPhysics("js"), {
-    frame(things, count, camera, aim, { level }) {
+    frame(things, count, camera, aim, { level, parts }) {
         const [eye, target] = views[level];
         const direction = target.map((x, i) => x - eye[i]);
         const length = Math.hypot(...direction);
-        // Keep the ground and omit the five parts of the cannon.
-        things.copyWithin(5 * THING, 0, THING);
-        screen.frame(things.subarray(5 * THING), count - 5, eye, direction.map(x => x / length),
+        // Keep the ground and omit the weapon and wheels.
+        const skip = count - parts - 1;
+        things.copyWithin(skip * THING, 0, THING);
+        screen.frame(things.subarray(skip * THING), count - skip, eye, direction.map(x => x / length),
             { width: canvas.width, height: canvas.height, sky: [0.76, 0.87, 1], paint: [0, 0, 0] });
         context.drawImage(canvas, 0, level * height, width, height);
     },
 });
 LEVELS.forEach((name, level) => {
     game.start(level);
-    game.draw({ level });
+    game.draw({ level, parts: game.read("parts") });
 });
 const link = document.querySelector("a");
 link.href = sheet.toDataURL("image/webp", 0.9);

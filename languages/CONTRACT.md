@@ -75,6 +75,7 @@ Everything under [Physics](#physics), without the handle, plus:
 | Function | Data |
 | --- | --- |
 | `gfx_frame(things, count, camera)` | `count` things of 21 floats, and a camera of 6: eye, then direction |
+| `gfx_weapon(shot, loaded, out, capacity) -> i32` | Copies the [weapon model](web/weapons.js) into at most 32 things and returns the number written |
 | `snd_play(sound, energy, x, y, z)` | Something to hear, how hard in joules, and where |
 
 A thing is 21 floats:
@@ -92,8 +93,9 @@ A thing is 21 floats:
 | 19 | `stress_mid` | Internal mid-span flexural/shear stress along the longest local axis (`0` when stress view is off) |
 | 20 | `damage` | Accumulated mortar or body fatigue damage in `[0, 1]` (always populated on live parts) |
 
-The list is the ground, the five parts of the cannon, then every live part in slot order.
-Ground and cannon always send `(-1, -1, -1)` for `stress_neg` and `stress_pos`, `0` for
+The list is the ground, the selected weapon, two wheels, then every live part in slot order.
+The first live part is at `count - game_read(h, 6)`. Ground, weapon and wheels always
+send `(-1, -1, -1)` for `stress_neg` and `stress_pos`, `0` for
 `stress_mid`, and `0` for `damage`. `game_draw` always calls `phys_stress` for live parts.
 When `stress == 0`, every live part sends `(-1, -1, -1)` for `stress_neg` and
 `stress_pos`, `0` for `stress_mid`, and its `damage` value verbatim. When `stress != 0`,
@@ -135,8 +137,13 @@ When `stress == 0`, every live part sends `(-1, -1, -1)` for `stress_neg` and
     `pitch` four times from `muzzle`, and recomputes the landing ring.
   - `game_fire` launches from `muzzle` along `aim_dir` using the current `eye`, `yaw` and
     `pitch`.
-- **Camera and cannon rendering.** `game_draw` places the cannon around `barrel_base`
-  using `yaw`, `pitch` and `kick`, and places the camera at
+- **Weapon rendering.** Each game picks the model for its current shot on every draw.
+  Set `loaded` to 1 when reload is zero and ammunition remains for that shot.
+  Model positions are offsets right, up and forward from `barrel_base - aim_dir * (kick * 0.5)`.
+  Use `right = (cosine(yaw), 0, sine(yaw))`, `up = cross(right, aim_dir)` and
+  `forward = aim_dir`. Compose the aim quaternion with each part's local roll about Z.
+  The model is visual only. All weapons use the same muzzle and trajectory calculation.
+- **Camera.** `game_draw` places the camera at
   `cam_eye = (eye.x - sine(yaw) * (kick * 0.12), eye.y + kick * 0.04, eye.z + cosine(yaw) * (kick * 0.12))`,
   looking along `yaw` at `pitch - 0.1` radians. Changing ammunition leaves the view steady.
 
@@ -201,7 +208,9 @@ The shader draws stripes and a woven pattern on them.
 | 3 | Bouncy ball | 40 m/s | 0.5 m | 1,500 kg/m³ | never |
 | 4 | Grapeshot, 40 balls | 60 m/s | 0.09 m | 7,000 kg/m³ | never |
 
-Any other number is the iron ball.
+The iron ball uses a field cannon, the boulder a timber catapult, the bomb a mortar,
+the bouncy ball a spring launcher and grapeshot a five-barrel volley gun.
+Any other number selects the iron ball and field cannon.
 
 ### Rules
 

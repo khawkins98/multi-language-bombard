@@ -6,7 +6,7 @@ public:
     void draw(const Game& game, bool show_stress);
 
 private:
-    void put_cannon(const Game& game);
+    void put_weapon(const Game& game);
 
     std::vector<Thing> things_;
     std::vector<Stress> stress_;

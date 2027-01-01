@@ -3,6 +3,7 @@
 // Each Wasm module has its own memory. JavaScript uses the same typed records
 // directly. Each load creates an independent instance, including in split screen.
 
+import { WEAPONS } from "./weapons.js";
 import { SHADERS } from "./shaders.js";
 
 export const NAMES = { blood: "Blood", cpp: "C++", rust: "Rust", zig: "Zig", js: "JavaScript" };
@@ -73,6 +74,12 @@ export async function loadGame(wasm, physics, graphics, play = () => {}) {
         }])),
         phys_snapped: (ptr) => (physics.into(floats(ptr, 3)), p.phys_snapped(world)),
         phys_ray: (ax, ay, az, bx, by, bz, ptr) => (physics.into(floats(ptr, 3)), p.phys_ray(world, ax, ay, az, bx, by, bz)),
+        gfx_weapon: (shot, loaded, ptr, capacity) => {
+            const model = loaded ? WEAPONS[shot].loaded : WEAPONS[shot].empty;
+            if (model.length > capacity * THING) throw new RangeError("Weapon exceeds drawing buffer");
+            floats(ptr, model.length).set(model);
+            return model.length / THING;
+        },
         gfx_frame: (things, count, camera) => seat.graphics.frame(floats(things, count * THING), count, floats(camera, 3), floats(camera + 12, 3), seat.options),
         snd_play: play,
     }));

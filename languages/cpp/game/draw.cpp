@@ -13,8 +13,7 @@ Thing thing(Vec3 at, Quat turn, Vec3 half, float shade, Shape shape, Look look, 
 
 }  // namespace
 
-// Two boxes make an eight-sided barrel, with a breech and two wheels.
-void DrawingList::put_cannon(const Game& game) {
+void DrawingList::put_weapon(const Game& game) {
     const float yaw = game.yaw, pitch = game.pitch;
     const Vec3 d = game.aim_dir();
     const Vec3 mount = game.barrel_base();
@@ -22,15 +21,19 @@ void DrawingList::put_cannon(const Game& game) {
     const float cy = cosine(-yaw * 0.5f), sy = sine(-yaw * 0.5f);
     const float cp = cosine(pitch * 0.5f), sp = sine(pitch * 0.5f);
     const Quat q{cy * sp, sy * cp, -sy * sp, cy * cp};
-    // The same turn, then 45 degrees about the barrel's own length.
-    constexpr float s = 0.3826834f, c = 0.9238795f;
-    const Quat q45{q.x * c + q.y * s, q.y * c - q.x * s, q.w * s + q.z * c, q.w * c - q.z * s};
-    const Vec3 mid = base + d * 0.8f;
-    constexpr Vec3 barrel{0.17f, 0.17f, 1.1f};
-    things_.push_back(thing(mid, q, barrel, 0.24f, Shape::Box, Look::Metal));
-    things_.push_back(thing(mid, q45, barrel, 0.22f, Shape::Box, Look::Metal));
-    things_.push_back(thing(base + d * -0.3f, q, {0.24f, 0.24f, 0.24f}, 0.2f, Shape::Ball, Look::Shot));
-    const Vec3 side = Vec3{cosine(yaw), 0, sine(yaw)} * 0.45f;
+    const Vec3 right{cosine(yaw), 0, sine(yaw)}, up = cross(right, d);
+    const bool loaded = !game.reload && game.shots_left && (game.picked != ShotKind::Bomb || game.bombs_left);
+    Thing model[32];
+    const int count = gfx_weapon(static_cast<int>(game.picked), loaded, model, std::size(model));
+    for (int i = 0; i < count; ++i) {
+        Thing part = model[i];
+        const Vec3 p = part.at;
+        part.at = base + right * p.x + up * p.y + d * p.z;
+        const float s = part.turn.z, c = part.turn.w;
+        part.turn = {q.x * c + q.y * s, q.y * c - q.x * s, q.w * s + q.z * c, q.w * c - q.z * s};
+        things_.push_back(part);
+    }
+    const Vec3 side = right * 0.55f;
     const Vec3 axle{base.x + d.x * 0.5f, mount.y - 0.5f, base.z + d.z * 0.5f};
     const Quat upright{0, sy, 0, cy};
     constexpr Vec3 wheel{0.08f, 0.6f, 0.6f};
@@ -41,7 +44,7 @@ void DrawingList::put_cannon(const Game& game) {
 void DrawingList::draw(const Game& game, bool show_stress) {
     things_.clear();
     things_.push_back(thing({0, -1, 0}, {}, {150, 1, 150}, 0.66f, Shape::Box, Look::Ground));
-    put_cannon(game);
+    put_weapon(game);
     stress_.resize(game.parts.size());
     phys_stress(stress_.data(), stress_.size());
     for (const auto& [part, pose, stress] : std::views::zip(game.parts, game.poses, stress_)) {

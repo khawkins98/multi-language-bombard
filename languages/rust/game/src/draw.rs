@@ -2,8 +2,10 @@
 
 use crate::page::{self, Camera, Look, Shape, Thing};
 use crate::phys;
-use crate::rules::{Game, Material};
+use crate::rules::{Game, Material, ShotKind};
 use math::{Quat, cos, sin, v3};
+
+const MAX_WEAPON: usize = 32;
 
 #[derive(Default)]
 pub struct DrawingList {
@@ -12,22 +14,25 @@ pub struct DrawingList {
 }
 
 impl DrawingList {
-    /// Two boxes make an eight-sided barrel, with a breech and two wheels.
-    fn put_cannon(&mut self, game: &Game) {
+    fn put_weapon(&mut self, game: &Game) {
         let d = game.aim_dir();
         let mount = game.barrel_base();
         let base = mount - d * (game.kick * 0.5);
         let (cy, sy) = (cos(-game.yaw * 0.5), sin(-game.yaw * 0.5));
         let (cp, sp) = (cos(game.pitch * 0.5), sin(game.pitch * 0.5));
         let q = Quat { x: cy * sp, y: sy * cp, z: -sy * sp, w: cy * cp };
-        // The same turn, then 45 degrees about the barrel's own length.
-        let (s, c) = (0.3826834, 0.9238795);
-        let q45 = Quat { x: q.x * c + q.y * s, y: q.y * c - q.x * s, z: q.w * s + q.z * c, w: q.w * c - q.z * s };
-        let (mid, barrel) = (base + d * 0.8, v3(0.17, 0.17, 1.1));
-        self.things.push(Thing::new(mid, q, barrel, 0.24, Shape::Box, Look::Metal));
-        self.things.push(Thing::new(mid, q45, barrel, 0.22, Shape::Box, Look::Metal));
-        self.things.push(Thing::new(base + d * -0.3, q, v3(0.24, 0.24, 0.24), 0.2, Shape::Ball, Look::Shot));
-        let side = v3(cos(game.yaw), 0.0, sin(game.yaw)) * 0.45;
+        let right = v3(cos(game.yaw), 0.0, sin(game.yaw));
+        let up = right.cross(d);
+        let loaded = game.reload == 0 && game.shots_left > 0 && (game.picked != ShotKind::Bomb || game.bombs_left > 0);
+        let mut model = [Thing::default(); MAX_WEAPON];
+        for part in page::weapon(game.picked as u32, loaded, &mut model) {
+            let p = part.at;
+            part.at = base + right * p.x + up * p.y + d * p.z;
+            let (s, c) = (part.turn.z, part.turn.w);
+            part.turn = Quat { x: q.x * c + q.y * s, y: q.y * c - q.x * s, z: q.w * s + q.z * c, w: q.w * c - q.z * s };
+            self.things.push(*part);
+        }
+        let side = right * 0.55;
         let axle = v3(base.x + d.x * 0.5, mount.y - 0.5, base.z + d.z * 0.5);
         let upright = Quat { x: 0.0, y: sy, z: 0.0, w: cy };
         for at in [axle + side, axle - side] {
@@ -37,9 +42,9 @@ impl DrawingList {
 
     pub fn draw(&mut self, game: &Game, show_stress: bool) {
         self.things.clear();
-        self.things.reserve(game.parts.len() + 6);
+        self.things.reserve(game.parts.len() + 3 + MAX_WEAPON);
         self.things.push(Thing::new(v3(0.0, -1.0, 0.0), Quat::default(), v3(150.0, 1.0, 150.0), 0.66, Shape::Box, Look::Ground));
-        self.put_cannon(game);
+        self.put_weapon(game);
         self.stress.resize(game.parts.len(), [0.0; 8]);
         phys::stress(&mut self.stress);
         let live = game.parts.iter().zip(&game.poses).zip(&self.stress).filter(|((part, _), _)| part.live);

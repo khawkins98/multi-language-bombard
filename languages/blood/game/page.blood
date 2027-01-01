@@ -41,6 +41,7 @@ pub struct Thing {
 }
 
 pub extern service Gfx {
+    fn weapon(shot: i32, loaded: i32, mut out: [Thing]) -> i32 = "gfx_weapon"
     fn frame(things: [Thing], camera: Camera) = "gfx_frame"
 }
 

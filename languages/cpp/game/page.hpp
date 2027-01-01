@@ -31,6 +31,7 @@ struct Camera {
 enum class Sound : std::int32_t { Fire, Timber, Stone, Ground, Bounce, Snap, Crack, Blast, Glass };
 
 extern "C" {
+int gfx_weapon(int shot, int loaded, Thing* out, std::size_t capacity);
 void gfx_frame(const Thing* things, std::size_t count, const Camera* camera);
 void snd_play(Sound sound, float energy, float x, float y, float z);
 }

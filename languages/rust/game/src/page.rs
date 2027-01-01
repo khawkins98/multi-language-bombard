@@ -17,8 +17,8 @@ pub enum Look {
     Brick,
     Stone,
     Glass,
-    Metal,
-    Dummy,
+    // Look 5 (metal) comes from the weapon models.
+    Dummy = 6,
     Shot,
     Cart,
     Cloth,
@@ -29,9 +29,10 @@ pub const NO_STRESS: f32 = -1.0;
 
 /// One thing to draw: twenty-one floats.
 #[repr(C)]
+#[derive(Clone, Copy, Default)]
 pub struct Thing {
-    at: Vec3,
-    turn: Quat,
+    pub at: Vec3,
+    pub turn: Quat,
     half: Vec3,
     shade: f32,
     shape: f32,
@@ -95,8 +96,14 @@ pub enum Sound {
 }
 
 unsafe extern "C" {
+    fn gfx_weapon(shot: u32, loaded: u32, out: *mut Thing, capacity: usize) -> usize;
     fn gfx_frame(things: *const Thing, count: usize, camera: *const Camera);
     pub safe fn snd_play(sound: Sound, energy: f32, x: f32, y: f32, z: f32);
+}
+
+pub fn weapon(shot: u32, loaded: bool, out: &mut [Thing]) -> &mut [Thing] {
+    let count = unsafe { gfx_weapon(shot, loaded.into(), out.as_mut_ptr(), out.len()) };
+    &mut out[..count]
 }
 
 pub fn frame(things: &[Thing], camera: &Camera) {

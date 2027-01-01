@@ -1,5 +1,6 @@
 // One game per viewport. Physics owns the bodies. The game keeps the matching
 // slots, including dead ones, so reports stay valid when a part splits.
+import { WEAPONS } from "./weapons.js";
 import { buildLevel, shotsIn } from "./levels.js";
 import { PHASE, SOUNDS, THING } from "./load.js";
 
@@ -333,35 +334,47 @@ export function createGame(physics, graphics, play, fields) {
         moveRing();
     }
 
-    // Ground, cannon and wheels occupy the first six drawing records.
-    function cannon(d) {
-        const mount = base(), at = advance(mount, d, -kick / 2);
+    function weapon(model) {
+        const d = direction(), mount = base(), at = advance(mount, d, -kick / 2);
         const cy = Math.cos(-yaw / 2), sy = Math.sin(-yaw / 2), cp = Math.cos(pitch / 2), sp = Math.sin(pitch / 2);
         const q = [cy * sp, sy * cp, -sy * sp, cy * cp];
-        const s = 0.3826834, c = 0.9238795;
-        const rotated = [q[0]*c + q[1]*s, q[1]*c - q[0]*s, q[3]*s + q[2]*c, q[3]*c - q[2]*s];
-        const mid = advance(at, d, 0.8), axle = advance(at, d, 0.5);
-        axle[1] = mount[1] - 0.5;
-        const side = [Math.cos(yaw), 0, Math.sin(yaw)];
+        const right = [Math.cos(yaw), 0, Math.sin(yaw)];
+        const up = [-right[2] * d[1], Math.cos(pitch), right[0] * d[1]];
         things.set([0, -1, 0, 0, 0, 0, 1, 150, 1, 150, 0.66, 0, 0]);
-        things.set([...mid, ...q, 0.17, 0.17, 1.1, 0.24, 0, 5], THING);
-        things.set([...mid, ...rotated, 0.17, 0.17, 1.1, 0.22, 0, 5], 2 * THING);
-        things.set([...advance(at, d, -0.3), ...q, 0.24, 0.24, 0.24, 0.2, 1, 7], 3 * THING);
-        things.set([...advance(axle, side, 0.45), 0, sy, 0, cy, 0.08, 0.6, 0.6, 0.4, 1, 7], 4 * THING);
-        things.set([...advance(axle, side, -0.45), 0, sy, 0, cy, 0.08, 0.6, 0.6, 0.4, 1, 7], 5 * THING);
+        things.set(model, THING);
+        for (let i = 0; i < model.length; i += THING) {
+            const t = THING + i;
+            for (let k = 0; k < 3; k++) {
+                things[t+k] = at[k] + right[k] * model[i] + up[k] * model[i+1] + d[k] * model[i+2];
+            }
+            const s = model[i+5], c = model[i+6];
+            things[t+3] = q[0]*c + q[1]*s;
+            things[t+4] = q[1]*c - q[0]*s;
+            things[t+5] = q[3]*s + q[2]*c;
+            things[t+6] = q[3]*c - q[2]*s;
+        }
+        const axle = advance(at, d, 0.5);
+        axle[1] = mount[1] - 0.5;
+        let count = 1 + model.length / THING;
+        for (const side of [0.55, -0.55]) {
+            things.set([...advance(axle, right, side), 0, sy, 0, cy, 0.08, 0.6, 0.6, 0.4, 1, 7,
+                -1, -1, -1, -1, -1, -1, 0, 0], count++ * THING);
+        }
+        return count;
     }
 
     function draw(options) {
-        if (stress.length < parts.length * 8) {
-            stress = new Float32Array(parts.length * 16);
-            things = new Float32Array((parts.length * 2 + 6) * THING);
-            for (let i = 0; i < 6; i++) things.fill(-1, i * THING + 13, i * THING + 19);
+        const loaded = !reload && shotsLeft && (picked !== BOMB || bombs);
+        const model = loaded ? WEAPONS[picked].loaded : WEAPONS[picked].empty;
+        if (stress.length < parts.length * 8) stress = new Float32Array(parts.length * 16);
+        const needed = (parts.length + 3) * THING + model.length;
+        if (things.length < needed) {
+            things = new Float32Array(2 * needed);
+            things.fill(-1, 13, 19);
         }
         into(stress);
         p.phys_stress(h);
-        const d = direction();
-        cannon(d);
-        let count = 6;
+        let count = weapon(model);
         for (let i = 0; i < parts.length; i++) {
             const part = parts[i];
             if (!part.live) continue;

@@ -15,6 +15,9 @@ as the building falls.
 | Fire | F, right-click or left-click with the mouse captured | Tap **Fire** |
 | Change shot | Scroll or select a shot | Tap a shot |
 
+Select **Boulder** to swap the cannon for a timber catapult, or **Grapeshot**
+for a five-barrel volley gun. Changing ammunition keeps your aim.
+
 Try flying above the star fort and looking down at its four bastions.
 Release the controls to hover. You can pass through walls and roofs.
 **Restart** returns you to the starting position.
@@ -87,7 +90,7 @@ To use your own sounds, put the files in `web/` and name them at the top of
 | Folder | What is in it |
 | --- | --- |
 | `blood/`, `cpp/`, `rust/`, `zig/` | One folder for each part written in that language, and shared maths |
-| `web/` | The page, all three JavaScript modules, shaders, sound and benchmark |
+| `web/` | The page, all three JavaScript modules, weapon models, shaders, sound and benchmark |
 | `tools/` | Setup, build, checks and timings |
 
 The `Publish the language comparison` workflow publishes the page to GitHub Pages on
