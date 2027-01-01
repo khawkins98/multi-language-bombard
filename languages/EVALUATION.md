@@ -1,5 +1,36 @@
 # Language evaluation
 
+## Sleeping joint fix (2027-01-01)
+
+A weld or limb added after one body fell asleep could read stale motion
+from the JavaScript buffer, or zeros if the buffer grew. Adding two distant
+boxes then changed how the joint moved. In `c97aa0f` the solver loads the
+sleeping endpoint's motion and saves the velocity changes from the joint
+without advancing the sleeping body.
+
+Both regression cases failed on the initial optimization and now pass in
+all five languages. All 493 conformance checks passed. The 30 JavaScript
+traces matched the original port across 24,900 steps, and the Cottage smoke
+test passed with all 125 combinations.
+
+We repeated the Small manor step and frame test with
+`node languages/tools/bench.mjs 4 mixes` under the same Node and hardware
+conditions as the [full optimization run](#javascript-optimization-2027-01-01).
+Each column uses that language for all three parts. WebGL calls are stubbed
+out. Parentheses show the spread between odd and even rounds including
+one clock tick.
+
+| Small manor | Blood | C++ | Rust | Zig | JavaScript |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Step and frame, ms | 12.6 (1%) | 11.4 (1%) | 11.7 (1%) | 12.2 (1%) | 49.8 (4%) |
+| All three parts, gzip KB | 88.2 | 62.5 | 71.7 | 60.7 | 33.9 |
+| Wasm linear memory at step 500, MiB | 8.3 | 8.9 | 8.9 | 10.9 | — |
+
+The separate JavaScript memory sample at step 500 retained 10.89 MiB on
+the V8 heap and 3.07 MiB in array buffers above the warm baseline. The
+timing rerun does not isolate the effect of this correctness fix. The
+per-module timings below remain the measurements from `a03634b`.
+
 ## JavaScript optimization (2027-01-01)
 
 **Small manor took 35% less CPU time per step and frame** in JavaScript,
