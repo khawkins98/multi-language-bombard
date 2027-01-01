@@ -51,6 +51,19 @@ function store(m, i, v) {
 function read(m, i, v) {
     return v.set(m[i], m[i + 1], m[i + 2]);
 }
+function storeMotion(m, b) {
+    const i = b.id * BODY, t = i + INERTIA, h = b.inertia;
+    store(m, i, b.v);
+    store(m, i + W, b.w);
+    if (b.awake) m.fill(0, i + MOVE, i + INV);
+    else {
+        store(m, i + MOVE, b.move);
+        store(m, i + SPIN, b.spin);
+    }
+    m[i + INV] = b.perMass;
+    m[t] = h.xx; m[t + 1] = h.yy; m[t + 2] = h.zz;
+    m[t + 3] = h.xy; m[t + 4] = h.xz; m[t + 5] = h.yz;
+}
 function add(m, i, v, scale) {
     m[i] += v.x * scale; m[i + 1] += v.y * scale; m[i + 2] += v.z * scale;
 }
@@ -362,25 +375,21 @@ export class Solver {
 
     solve(world) {
         const { awake, joints } = world;
-        this.rowCount = 0;
-        for (const j of joints) {
-            if (!j.b.awake) continue;
-            const row = this.rows[this.rowCount++] ??= new JointRow();
-            row.prepare(j, this.off, this.tmp);
-        }
-        // Rebuild motion from the awake bodies once per step. The ground
-        // owns record zero, with zero inverse mass and inverse inertia.
+        // The ground owns record zero, with zero inverse mass and inertia.
         const needed = world.bodies.length * BODY;
         if (this.motion.length < needed) this.motion = new Float64Array(needed * 2);
         const m = this.motion;
+        this.rowCount = 0;
+        for (const j of joints) {
+            if (!j.b.awake) continue;
+            // A joint added after settling can refer to a sleeping first
+            // endpoint. It receives impulses but does not integrate this step.
+            if (j.a.id && !j.a.awake) storeMotion(m, j.a);
+            const row = this.rows[this.rowCount++] ??= new JointRow();
+            row.prepare(j, this.off, this.tmp);
+        }
         for (const b of awake) {
-            const i = b.id * BODY, t = i + INERTIA, h = b.inertia;
-            store(m, i, b.v);
-            store(m, i + W, b.w);
-            m.fill(0, i + MOVE, i + INV);
-            m[i + INV] = b.perMass;
-            m[t] = h.xx; m[t + 1] = h.yy; m[t + 2] = h.zz;
-            m[t + 3] = h.xy; m[t + 4] = h.xz; m[t + 5] = h.yz;
+            storeMotion(m, b);
             // The new contacts have copied all the warm-start data they need.
             while (b.firstTouch) {
                 const c = b.firstTouch;
@@ -481,6 +490,10 @@ export class Solver {
         let lost = false;
         for (let i = 0; i < this.rowCount; i++) {
             const r = this.rows[i], j = r.j, a = j.a, b = j.b;
+            if (a.id && !a.awake) {
+                read(this.motion, a.id * BODY, a.v);
+                read(this.motion, a.id * BODY + W, a.w);
+            }
             if (a.beam) beamLoad(a, r.pushTotal, r.twistTotal, j.atA, -60);
             if (b.beam) beamLoad(b, r.pushTotal, r.twistTotal, j.atB, 60);
             const f = p.scale(j.push, 360), tau = q.scale(j.twist, 360);

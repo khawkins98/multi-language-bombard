@@ -527,6 +527,26 @@ async function world({ physics: choice }) {
     const alone = wakePile(0), crowded = wakePile(64);
     check(alone[2] < -0.01 && alone.every((v, i) => v === crowded[i]), "a sleeping pile wakes identically after unrelated contacts");
 
+    // A joint added after settling can have just one awake endpoint.
+    // Extra distant boxes force the JS motion buffer to grow before the solve.
+    function joinSleeper(kind, extra) {
+        x.phys_reset(h);
+        const a = box([0, 0.5, 0], [0.5, 0.5, 0.5], 1000);
+        for (let i = 0; i < 150; i++) x.phys_step(h);
+        if (x.phys_awake(h)) throw new Error("test box did not sleep");
+        const b = box([0, 1.5, 0], [0.5, 0.5, 0.5], 1000);
+        if (kind === "weld") x.phys_weld(h, a, b, 0, 1, 0, 1e9, 1e9, 0);
+        else x.phys_limb(h, a, b, 0, 1, 0, 1e9, 1e9, 0.3, 1);
+        for (let i = 0; i < extra; i++) box([100 + 2 * i, 50, 0], [0.5, 0.5, 0.5]);
+        for (let i = 0; i < 10; i++) x.phys_step(h);
+        return place(b, 2 + extra);
+    }
+    for (const kind of ["weld", "limb"]) {
+        const base = joinSleeper(kind, 0), grown = joinSleeper(kind, 2);
+        check(Math.abs(base[1] - 1.473) < 0.001 && base.every((v, i) => v === grown[i]),
+            `a ${kind} to a sleeping box behaves identically after unrelated bodies are added`);
+    }
+
     x.phys_reset(h);
     box([0, 1, 0], [1, 1, 0.5]);
     const point = new Float32Array(3);
