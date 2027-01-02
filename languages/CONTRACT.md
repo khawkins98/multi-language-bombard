@@ -131,7 +131,9 @@ When `stress == 0`, every live part sends `(-1, -1, -1)` for `stress_neg` and
   Smooth each change in step height by offsetting the camera and weapon together
   by the opposite amount, capped at 0.5 m and limited by headroom. The offset
   starts at zero and decays by a factor of 0.7 per tick. It never affects collisions
-  or shot trajectories.
+  or shot trajectories. When switching versions, restore movement after the
+  structures settle. Preserve the timing of moves once the player climbs
+  above ground. Walking off a ledge starts a fall even without a jump.
 - **Moving (`game_move(h, forward, right, up)`).** Works in any phase. In flight first
   propose `eye.y = clamp(eye.y + clamp(up, -1, 1) * 0.2, 2.5, 60)`. The horizontal speed
   at full input is 12 m/s. The page uses half speed for walking. Compute the
@@ -202,8 +204,12 @@ alternating merlons.
 - The star fort has four pointed bastions.
 
 Every fort has a walkable front gate. In the keep, round castle and star fort
-a stone lintel spans a 2.4 m wide, 3 m high opening. Inside each fort, nine
-timber steps on the right rise 0.38 m each to a boarded platform on four posts.
+a stone lintel spans a 2.4 m wide, 3 m high opening. The first six courses
+of these gate walls use two stones per side, without staggered ends or arrow
+slits.
+
+Inside each fort, nine timber steps on the right rise 0.38 m each to a boarded
+platform on four posts.
 A separate mast carries a flag. The Roman fort also has a canopy over the platform.
 Flags and canopies are rigid cloth panels with breakable attachments.
 The shader draws stripes and a woven pattern on them.
