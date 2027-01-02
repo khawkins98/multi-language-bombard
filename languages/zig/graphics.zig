@@ -223,7 +223,10 @@ const Graphics = struct {
         const edges = viewSides(g.view);
 
         // Solids behind the camera still cast shadows. Glass only needs a visible pass.
-        for (&g.groups) |*group| group.clearRetainingCapacity();
+        for (&g.groups) |*group| {
+            group.clearRetainingCapacity();
+            group.ensureTotalCapacity(alloc, n) catch @trap();
+        }
         g.panes.clearRetainingCapacity();
         for (things, 0..) |*s, i| {
             const p = v(s[0], s[1], s[2]);
@@ -237,7 +240,7 @@ const Graphics = struct {
                 g.panes.append(alloc, .{ .index = i, .dist = delta.dot(delta) }) catch @trap();
             } else {
                 const ball: usize = if (s[11] != 0) 2 else 0;
-                g.groups[ball + @as(usize, @intFromBool(seen))].append(alloc, i) catch @trap();
+                g.groups[ball + @as(usize, @intFromBool(seen))].appendAssumeCapacity(i);
             }
         }
         std.mem.sortUnstable(Pane, g.panes.items, {}, Pane.farther);

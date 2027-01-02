@@ -61,10 +61,10 @@ const Row = struct {
     inline fn speed(r: *const Row, along: Vec3, a: Motion, b: Motion) f32 {
         return along.dot(b.v.sub(a.v)) + b.w.dot(r.arm_b) - a.w.dot(r.arm_a);
     }
-    inline fn push(r: *const Row, along: Vec3, impulse: f32, c: *const ContactRow, a: *Motion, b: *Motion) void {
-        a.v = a.v.sub(along.mul(impulse * c.per_a));
+    inline fn push(r: *const Row, along: Vec3, impulse: f32, per_a: f32, per_b: f32, a: *Motion, b: *Motion) void {
+        a.v = a.v.sub(along.mul(impulse * per_a));
         a.w = a.w.sub(r.turn_a.mul(impulse));
-        b.v = b.v.add(along.mul(impulse * c.per_b));
+        b.v = b.v.add(along.mul(impulse * per_b));
         b.w = b.w.add(r.turn_b.mul(impulse));
     }
 };
@@ -88,8 +88,8 @@ pub const ContactRow = struct {
     lever: f32 = 0,
     axis: ?usize,
     place: [4]Vec3 = undefined,
-    inline fn points(c: *const ContactRow, w: *World) []PointRow {
-        return w.points.items[c.first..][0..c.count];
+    inline fn points(c: *const ContactRow, all: []PointRow) []PointRow {
+        return all[c.first..][0..c.count];
     }
 };
 pub const JointRow = struct {
@@ -249,40 +249,48 @@ pub fn solve(w: *World) void {
     bounce(w);
 }
 
+// Keep the lists' addresses in locals through these loops. Otherwise every write to
+// a row makes the compiler load them again.
 fn warmStart(w: *World) void {
+    const motion = w.motion.items;
+    const mass = w.mass.items;
+    const all = w.points.items;
     for (w.rows.items) |*r| {
-        var a = w.motion.items[r.a];
-        var b = w.motion.items[r.b];
-        const ma = &w.mass.items[r.a];
-        const mb = &w.mass.items[r.b];
+        var a = motion[r.a];
+        var b = motion[r.b];
+        const ma = &mass[r.a];
+        const mb = &mass[r.b];
         const twist = if (r.limp) r.twist.sub(r.axis.mul(r.stop)) else r.twist;
         a.v = a.v.sub(r.push.mul(ma.per_mass));
         a.w = a.w.sub(ma.per_inertia.apply(r.from_a.cross(r.push).add(twist)));
         b.v = b.v.add(r.push.mul(mb.per_mass));
         b.w = b.w.add(mb.per_inertia.apply(r.from_b.cross(r.push).add(twist)));
-        w.motion.items[r.a] = a;
-        w.motion.items[r.b] = b;
+        motion[r.a] = a;
+        motion[r.b] = b;
     }
     for (w.contacts.items) |*c| {
-        var a = w.motion.items[c.a];
-        var b = w.motion.items[c.b];
-        for (c.points(w)) |*p| p.row.push(c.normal, p.row.impulse, c, &a, &b);
-        inline for (0..2) |i| c.slide[i].push(c.side[i], c.slide[i].impulse, c, &a, &b);
+        var a = motion[c.a];
+        var b = motion[c.b];
+        for (c.points(all)) |*p| p.row.push(c.normal, p.row.impulse, c.per_a, c.per_b, &a, &b);
+        inline for (0..2) |i| c.slide[i].push(c.side[i], c.slide[i].impulse, c.per_a, c.per_b, &a, &b);
         a.w = a.w.sub(c.twist_a.mul(c.twist));
         b.w = b.w.add(c.twist_b.mul(c.twist));
-        w.motion.items[c.a] = a;
-        w.motion.items[c.b] = b;
+        motion[c.a] = a;
+        motion[c.b] = b;
     }
 }
 
 fn solveJoints(w: *World, biased: bool) void {
+    const motion = w.motion.items;
+    const mass = w.mass.items;
+    const shift = w.shift.items;
     for (w.rows.items) |*r| {
-        var a = w.motion.items[r.a];
-        var b = w.motion.items[r.b];
-        const ma = &w.mass.items[r.a];
-        const mb = &w.mass.items[r.b];
-        const sa = w.shift.items[r.a];
-        const sb = w.shift.items[r.b];
+        var a = motion[r.a];
+        var b = motion[r.b];
+        const ma = &mass[r.a];
+        const mb = &mass[r.b];
+        const sa = shift[r.a];
+        const sb = shift[r.b];
         const turned = sb.turn.sub(sa.turn);
         const spring = if (r.springy or biased) r.spring else Softness{};
         const off = r.tilt.add(turned);
@@ -309,30 +317,36 @@ fn solveJoints(w: *World, biased: bool) void {
         b.w = b.w.add(mb.per_inertia.apply(r.from_b.cross(p)));
         r.twist = r.twist.add(twist);
         r.push = r.push.add(p);
-        w.motion.items[r.a] = a;
-        w.motion.items[r.b] = b;
+        motion[r.a] = a;
+        motion[r.b] = b;
     }
 }
 
 fn solveContacts(w: *World, biased: bool) void {
+    const motion = w.motion.items;
+    const shift = w.shift.items;
+    const all = w.points.items;
     const contact = comptime softness(60, 5);
     for (w.contacts.items) |*c| {
-        var a = w.motion.items[c.a];
-        var b = w.motion.items[c.b];
-        const sa = w.shift.items[c.a];
-        const sb = w.shift.items[c.b];
+        var a = motion[c.a];
+        var b = motion[c.b];
+        const sa = shift[c.a];
+        const sb = shift[c.b];
         const normal = c.normal;
+        const per_a = c.per_a;
+        const per_b = c.per_b;
         const ndmove = normal.dot(sb.move.sub(sa.move));
         var pressed: f32 = 0;
-        for (c.points(w)) |*p| {
+        for (c.points(all)) |*p| {
             const gap = p.gap + ndmove + sb.turn.dot(p.row.arm_b) - sa.turn.dot(p.row.arm_a);
             const s = if (gap <= 0 and biased) contact else Softness{};
             const bias: f32 = if (gap > 0) gap * per_sub else if (biased) most(contact.mass * least(gap + 0.001, 0) * contact.bias, -4.5) else 0;
             const before = p.row.impulse;
             const wanted = before - p.row.mass * (s.mass * p.row.speed(normal, a, b) + bias) - s.impulse * before;
-            p.row.impulse = most(wanted, 0);
-            p.row.push(normal, p.row.impulse - before, c, &a, &b);
-            pressed += p.row.impulse;
+            const impulse = most(wanted, 0);
+            p.row.impulse = impulse;
+            p.row.push(normal, impulse - before, per_a, per_b, &a, &b);
+            pressed += impulse;
         }
         const grip = c.friction * pressed;
         const limit = grip * c.lever;
@@ -346,24 +360,25 @@ fn solveContacts(w: *World, biased: bool) void {
         const size_sq = wanted[0] * wanted[0] + wanted[1] * wanted[1];
         const scale: f32 = if (size_sq > grip * grip) grip / @sqrt(size_sq) else 1;
         inline for (0..2) |i| {
-            c.slide[i].impulse = wanted[i] * scale;
-            c.slide[i].push(c.side[i], c.slide[i].impulse - before[i], c, &a, &b);
+            const impulse = wanted[i] * scale;
+            c.slide[i].impulse = impulse;
+            c.slide[i].push(c.side[i], impulse - before[i], per_a, per_b, &a, &b);
         }
-        w.motion.items[c.a] = a;
-        w.motion.items[c.b] = b;
+        motion[c.a] = a;
+        motion[c.b] = b;
     }
 }
 
 fn bounce(w: *World) void {
     for (w.contacts.items) |*c| {
         if (c.bounce == 0) continue;
-        for (c.points(w)) |*p| {
+        for (c.points(w.points.items)) |*p| {
             if (p.speed > -bounce_speed or p.total == 0) continue;
             const a = &w.motion.items[c.a];
             const b = &w.motion.items[c.b];
             const before = p.row.impulse;
             p.row.impulse = most(before - p.row.mass * (p.row.speed(c.normal, a.*, b.*) + c.bounce * p.speed), 0);
-            p.row.push(c.normal, p.row.impulse - before, c, a, b);
+            p.row.push(c.normal, p.row.impulse - before, c.per_a, c.per_b, a, b);
             p.total += p.row.impulse - before;
         }
     }
@@ -485,7 +500,7 @@ pub fn finish(w: *World) void {
         var pressed: f32 = 0;
         var fastest: f32 = 0;
         var hardest: usize = 0;
-        for (c.points(w), 0..) |*p, i| {
+        for (c.points(w.points.items), 0..) |*p, i| {
             t.push[i] = p.row.impulse;
             pressed += p.total;
             mid = mid.add(c.place[i].mul(share));

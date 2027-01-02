@@ -53,19 +53,25 @@ const Outline = struct {
         in.count -= 1;
         in.corners[i] = in.corners[in.count];
     }
-    fn cut(in: *const Outline, comptime along: []const u8, sign: f32, limit: f32) Outline {
-        var out = Outline{};
-        for (in.corners[0..in.count], 0..) |p, i| {
-            const q = in.corners[if (i + 1 < in.count) i + 1 else 0];
+    // Write to the caller's outline, and count in a local so each corner saves a load.
+    fn cut(in: *const Outline, out: *Outline, comptime along: []const u8, sign: f32, limit: f32) void {
+        const corners = in.corners[0..in.count];
+        var n: usize = 0;
+        for (corners, 0..) |p, i| {
+            const q = corners[if (i + 1 < corners.len) i + 1 else 0];
             const dp = sign * @field(p, along) - limit;
             const dq = sign * @field(q, along) - limit;
-            if (dp <= 0) out.add(p);
+            if (dp <= 0) {
+                out.corners[n] = p;
+                n += 1;
+            }
             if ((dp <= 0) != (dq <= 0)) {
                 const t = dp / (dp - dq);
-                out.add(.{ .u = p.u + (q.u - p.u) * t, .v = p.v + (q.v - p.v) * t, .gap = p.gap + (q.gap - p.gap) * t });
+                out.corners[n] = .{ .u = p.u + (q.u - p.u) * t, .v = p.v + (q.v - p.v) * t, .gap = p.gap + (q.gap - p.gap) * t };
+                n += 1;
             }
         }
-        return out;
+        out.count = n;
     }
     // Keep at most four points that span a large area. Bias towards earlier
     // corners so a small movement does not switch the set of contacts.
@@ -145,14 +151,15 @@ fn sharedFace(box: Three, other: Three, to: Three, turn: *const [3]Three, k: usi
     const j2 = (j + 2) % 3;
     const side = if (sign * turn[k][j] > 0) -other[j] else other[j];
     var face = Outline{};
+    var spare = Outline{};
     for ([_][2]f32{ .{ -1, -1 }, .{ 1, -1 }, .{ 1, 1 }, .{ -1, 1 } }) |s| {
         var p: Three = undefined;
         inline for (0..3) |i| p[i] = to[i] + turn[i][j] * side + turn[i][j1] * (s[0] * other[j1]) + turn[i][j2] * (s[1] * other[j2]);
         face.add(.{ .u = p[u], .v = p[v], .gap = sign * p[k] - box[k] });
     }
     for (signs) |s| {
-        face = face.cut("u", s, box[u]);
-        face = face.cut("v", s, box[v]);
+        face.cut(&spare, "u", s, box[u]);
+        spare.cut(&face, "v", s, box[v]);
     }
     return face.four();
 }
