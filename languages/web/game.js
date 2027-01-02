@@ -31,7 +31,7 @@ export function createGame(physics, graphics, play, fields) {
     const reports = new Float32Array(256 * 6), ring = new Float32Array(3);
     let poses = new Float32Array(), stress = new Float32Array(), things = new Float32Array();
     let phase = PHASE.finished, left, free, shotsLeft, bombs, reload, cracked, initial, score;
-    let eye, yaw, pitch, kick, flying, verticalSpeed, picked = 0;
+    let eye, yaw, pitch, kick, stepOffset, flying, verticalSpeed, picked = 0;
 
     function start(level, freePlay = false) {
         p.phys_reset(h);
@@ -42,7 +42,7 @@ export function createGame(physics, graphics, play, fields) {
         free = freePlay;
         shotsLeft = shotsIn[level] ?? shotsIn[3];
         bombs = 1;
-        reload = cracked = initial = score = kick = yaw = 0;
+        reload = cracked = initial = score = kick = stepOffset = yaw = 0;
         eye = [0, 2.5, 30];
         pitch = 0.06;
         flying = false;
@@ -106,21 +106,72 @@ export function createGame(physics, graphics, play, fields) {
         pitch = clamp(pitch + dy, -1.42, 1.52);
         moveRing();
     }
+    // Clip a vertical line against the three pairs of faces of a rotated box.
+    // The projected foot radius also covers gaps between neighbouring planks.
+    function clearance(x, z, rise) {
+        let floor = 2.5, ceiling = 60;
+        let lo, hi;
+        function clip(a, b, c, dx, dz, half) {
+            const offset = a * dx + c * dz;
+            const extent = half + 0.28 * Math.sqrt(a * a + c * c);
+            if (Math.abs(b) < 0.0001) return Math.abs(offset) <= extent;
+            const centre = -offset / b, reach = extent / Math.abs(b);
+            lo = Math.max(lo, centre - reach);
+            hi = Math.min(hi, centre + reach);
+            return lo <= hi;
+        }
+        for (let i = 0; i < parts.length; i++) {
+            const part = parts[i];
+            if (!part.live || !part.mass || part.material === "cloth") continue;
+            const j = i * 7, h = part.half, dx = x - poses[j], dz = z - poses[j+2];
+            const span = h[0] + h[1] + h[2] + 0.5;
+            if (Math.abs(dx) > span || Math.abs(dz) > span) continue;
+            const u = poses[j+3], v = poses[j+4], w = poses[j+5], t = poses[j+6];
+            lo = -span;
+            hi = span;
+            if (!clip(1-2*(v*v+w*w), 2*(u*v+t*w), 2*(u*w-t*v), dx, dz, h[0])
+                || !clip(2*(u*v-t*w), 1-2*(u*u+w*w), 2*(v*w+t*u), dx, dz, h[1])
+                || !clip(2*(u*w+t*v), 2*(v*w-t*u), 1-2*(u*u+v*v), dx, dz, h[2])) continue;
+            const top = poses[j+1] + hi + 2.5, bottom = poses[j+1] + lo - 0.15;
+            // Debris can land inside the player. Leave a vertical escape route.
+            if (x === eye[0] && z === eye[2] && bottom < eye[1] - 0.02 && top > eye[1] + rise) continue;
+            if (top <= eye[1] + rise) floor = Math.max(floor, top);
+            else ceiling = Math.min(ceiling, bottom);
+        }
+        return { floor, ceiling };
+    }
+    function grounded() {
+        return !flying && !verticalSpeed && (eye[1] === 2.5 || clearance(eye[0], eye[2], 0.02).floor >= eye[1] - 0.02);
+    }
+    function vertical(target) {
+        const { floor, ceiling } = clearance(eye[0], eye[2], 0.02);
+        eye[1] = clamp(target, floor, Math.max(floor, ceiling));
+        if (eye[1] !== target) verticalSpeed = 0;
+    }
+    function walk(x, z, stairs) {
+        if (x === eye[0] && z === eye[2]) return;
+        const { floor, ceiling } = clearance(x, z, stairs ? 0.43 : 0.02);
+        const y = stairs && floor >= eye[1] - 0.43 ? floor : Math.max(floor, eye[1]);
+        if (y > ceiling + 0.0001) return;
+        stepOffset = clamp(stepOffset + (eye[1] - y), -0.5, Math.min(0.5, ceiling - y));
+        eye = [x, y, z];
+    }
     function jump(toggle = false) {
         if (toggle) {
             flying = !flying;
             verticalSpeed = 0;
-        } else if (!flying && eye[1] === 2.5) {
+        } else if (grounded()) {
             verticalSpeed = 7;
         }
     }
     function move(f, r, up = 0) {
         if (!f && !r && !(flying && up)) return;
-        if (flying) eye[1] = clamp(eye[1] + clamp(up, -1, 1) * 0.2, 2.5, 60);
+        if (flying && up) vertical(eye[1] + clamp(up, -1, 1) * 0.2);
         const step = 0.2 / Math.max(1, Math.hypot(f, r));
         const s = Math.sin(yaw), c = Math.cos(yaw);
-        eye[0] = clamp(eye[0] + (s * f + c * r) * step, -60, 60);
-        eye[2] = clamp(eye[2] + (s * r - c * f) * step, -60, 60);
+        const stairs = grounded();
+        walk(clamp(eye[0] + (s * f + c * r) * step, -60, 60), eye[2], stairs);
+        walk(eye[0], clamp(eye[2] + (s * r - c * f) * step, -60, 60), stairs);
         moveRing();
     }
     function aimAt(x, y, z) {
@@ -308,9 +359,9 @@ export function createGame(physics, graphics, play, fields) {
         readPoses();
         if (!flying && (verticalSpeed || eye[1] > 2.5)) {
             verticalSpeed -= 0.3;
-            eye[1] = Math.max(2.5, eye[1] + verticalSpeed / 60);
-            if (eye[1] === 2.5) verticalSpeed = 0;
+            vertical(eye[1] + verticalSpeed / 60);
         }
+        stepOffset *= 0.7;
         kick *= 0.88;
         if (reload) reload--;
         let total = 0;
@@ -336,7 +387,9 @@ export function createGame(physics, graphics, play, fields) {
     }
 
     function weapon(model) {
-        const d = direction(), mount = base(), at = advance(mount, d, -kick / 2);
+        const d = direction(), mount = base();
+        mount[1] += stepOffset;
+        const at = advance(mount, d, -kick / 2);
         const cy = Math.cos(-yaw / 2), sy = Math.sin(-yaw / 2), cp = Math.cos(pitch / 2), sp = Math.sin(pitch / 2);
         const q = [cy * sp, sy * cp, -sy * sp, cy * cp];
         const right = [Math.cos(yaw), 0, Math.sin(yaw)];
@@ -391,7 +444,7 @@ export function createGame(physics, graphics, play, fields) {
             things[t + 19] = options.stress ? stress[i * 8 + 6] : 0;
             things[t + 20] = stress[i * 8 + 7];
         }
-        const camera = Float32Array.of(eye[0] - Math.sin(yaw) * kick * 0.12, eye[1] + kick * 0.04, eye[2] + Math.cos(yaw) * kick * 0.12);
+        const camera = Float32Array.of(eye[0] - Math.sin(yaw) * kick * 0.12, eye[1] + stepOffset + kick * 0.04, eye[2] + Math.cos(yaw) * kick * 0.12);
         const look = pitch - 0.1, c = Math.cos(look);
         const view = Float32Array.of(Math.sin(yaw) * c, Math.sin(look), -Math.cos(yaw) * c);
         graphics.frame(things.subarray(0, count * THING), count, camera, view, options);

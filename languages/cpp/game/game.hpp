@@ -73,6 +73,7 @@ struct Game {
     float yaw = 0;
     float pitch = 0.06f;
     float kick = 0;
+    float step_offset = 0;
     float vertical_speed = 0;
     bool flying = false;
     Vec3 ring{};
@@ -96,6 +97,11 @@ struct Game {
     [[nodiscard]] std::size_t dummies_down() const;
 
 private:
+    struct Clearance { float floor = 2.5f, ceiling = 60.0f; };
+    [[nodiscard]] Clearance clearance(float x, float z, float rise) const;
+    [[nodiscard]] bool grounded() const;
+    void vertical(float target);
+    void walk(float x, float z, bool stairs);
     [[nodiscard]] Vec3 muzzle() const;
     [[nodiscard]] float standing() const;
     void read_poses();

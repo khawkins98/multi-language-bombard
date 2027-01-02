@@ -18,9 +18,13 @@ as the building falls.
 Select **Boulder** to swap the cannon for a timber catapult, or **Grapeshot**
 for a five-barrel volley gun. Changing ammunition keeps your aim.
 
-Try flying above the star fort and looking down at its four bastions.
-Release the controls to hover. You can pass through walls and roofs.
-**Restart** returns you to the starting position.
+Choose any of the four forts. Walk straight through the gate, then turn
+right inside the courtyard. Walk up the timber stairs and turn left onto
+the deck. You can also walk under it or jump off the edge.
+
+Walls, floors and roofs stop you even in flight. Fly over the battlements
+or walk through a breach once the rubble clears. Release the controls to
+hover. **Restart** returns you to the starting position.
 
 **All Zig** runs the same game, physics and graphics as the other three WebAssembly
 versions, down to the last bit. **All JS** uses the existing JavaScript renderer and
@@ -118,15 +122,15 @@ strings, so they do not depend on line breaks.
 | Part | Blood | C++ | Rust | Zig | JavaScript |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Shared maths | 38 / 343 | 40 / 338 | 95 / 390 | 92 / 547 | — |
-| Game | 959 / 6,270 | 947 / 5,990 | 1,157 / 5,981 | 936 / 5,664 | 754 / 4,747 |
+| Game | 1,071 / 7,077 | 1,050 / 6,678 | 1,260 / 6,673 | 1,039 / 6,442 | 864 / 5,392 |
 | Physics | 1,946 / 10,975 | 1,353 / 9,065 | 1,988 / 9,897 | 1,575 / 9,209 | 1,336 / 9,496 |
 | Graphics | 418 / 2,453 | 393 / 2,231 | 449 / 2,148 | 363 / 2,201 | 219 / 1,537 |
-| Code to reach the other parts | 377 / 2,126 | 345 / 2,089 | 630 / 2,580 | 289 / 1,908 | 114 / 735 |
-| **All** | 3,738 / 22,167 | 3,078 / 19,713 | 4,319 / 20,996 | 3,255 / 19,529 | 2,423 / 16,515 |
+| Code to reach the other parts | 383 / 2,168 | 348 / 2,125 | 640 / 2,652 | 294 / 1,945 | 114 / 735 |
+| **All** | 3,856 / 23,016 | 3,184 / 20,437 | 4,432 / 21,760 | 3,363 / 20,344 | 2,533 / 17,160 |
 
 JavaScript uses `Math` and keeps its vector helpers in physics. Its game calls the
 page and physics directly. Only the physics interface gets a separate count.
-The shared loader, page, sound system and shaders are excluded for everyone.
+The shared loader, page, sound system, weapon models and shaders are excluded for everyone.
 
 Blood has no operators for its own types, so `a + b * c` on vectors becomes
 `a.plus(b.times(c))`. The physics is full of such sums, and because Blood has no mutable

@@ -88,6 +88,7 @@ eye: Vec3 = v(0, 2.5, 30),
 yaw: f32 = 0,
 pitch: f32 = 0.06,
 kick: f32 = 0,
+step_offset: f32 = 0,
 flying: bool = false,
 vertical_speed: f32 = 0,
 ring: Vec3 = .{},
@@ -189,16 +190,77 @@ pub fn turn(g: *Game, dx: f32, dy: f32) void {
     g.pitch = std.math.clamp(g.pitch + dy, -1.42, 1.52);
     g.moveRing();
 }
+
+// Clip a vertical line against the three pairs of faces of each live box.
+// The projected foot radius also covers gaps between neighbouring planks.
+const Column = struct {
+    dx: f32,
+    dz: f32,
+    lo: f32,
+    hi: f32,
+
+    fn clip(line: *Column, a: f32, b: f32, c: f32, half: f32) bool {
+        const offset = a * line.dx + c * line.dz;
+        const extent = half + 0.28 * @sqrt(a * a + c * c);
+        if (@abs(b) < 0.0001) return @abs(offset) <= extent;
+        const centre = -offset / b;
+        const reach = extent / @abs(b);
+        line.lo = @max(line.lo, centre - reach);
+        line.hi = @min(line.hi, centre + reach);
+        return line.lo <= line.hi;
+    }
+};
+const Clearance = struct { floor: f32 = 2.5, ceiling: f32 = 60 };
+
+fn clearance(g: *const Game, x: f32, z: f32, rise: f32) Clearance {
+    var room = Clearance{};
+    for (g.parts.items, g.poses.items) |part, pose| {
+        if (!part.live or part.mass == 0 or part.material == .cloth) continue;
+        const h = part.half;
+        const span = h.x + h.y + h.z + 0.5;
+        var line = Column{ .dx = x - pose.at.x, .dz = z - pose.at.z, .lo = -span, .hi = span };
+        if (@abs(line.dx) > span or @abs(line.dz) > span) continue;
+        const q = pose.turn;
+        const u, const j, const w, const t = .{ q.x, q.y, q.z, q.w };
+        if (!line.clip(1 - 2 * (j * j + w * w), 2 * (u * j + t * w), 2 * (u * w - t * j), h.x) or
+            !line.clip(2 * (u * j - t * w), 1 - 2 * (u * u + w * w), 2 * (j * w + t * u), h.y) or
+            !line.clip(2 * (u * w + t * j), 2 * (j * w - t * u), 1 - 2 * (u * u + j * j), h.z)) continue;
+        const top = pose.at.y + line.hi + 2.5;
+        const bottom = pose.at.y + line.lo - 0.15;
+        // Debris can land inside the player. Leave a vertical escape route.
+        if (x == g.eye.x and z == g.eye.z and bottom < g.eye.y - 0.02 and top > g.eye.y + rise) continue;
+        if (top <= g.eye.y + rise) room.floor = @max(room.floor, top) else room.ceiling = @min(room.ceiling, bottom);
+    }
+    return room;
+}
+fn grounded(g: *const Game) bool {
+    return !g.flying and g.vertical_speed == 0 and
+        (g.eye.y == 2.5 or g.clearance(g.eye.x, g.eye.z, 0.02).floor >= g.eye.y - 0.02);
+}
+fn vertical(g: *Game, target: f32) void {
+    const room = g.clearance(g.eye.x, g.eye.z, 0.02);
+    g.eye.y = std.math.clamp(target, room.floor, @max(room.floor, room.ceiling));
+    if (g.eye.y != target) g.vertical_speed = 0;
+}
+fn walk(g: *Game, x: f32, z: f32, stairs: bool) void {
+    if (x == g.eye.x and z == g.eye.z) return;
+    const room = g.clearance(x, z, if (stairs) 0.43 else 0.02);
+    const y = if (stairs and room.floor >= g.eye.y - 0.43) room.floor else @max(room.floor, g.eye.y);
+    if (y > room.ceiling + 0.0001) return;
+    g.step_offset = std.math.clamp(g.step_offset + (g.eye.y - y), -0.5, @min(0.5, room.ceiling - y));
+    g.eye = v(x, y, z);
+}
+
 pub fn jump(g: *Game, toggle_flight: bool) void {
     if (toggle_flight) {
         g.flying = !g.flying;
         g.vertical_speed = 0;
-    } else if (!g.flying and g.eye.y == 2.5) {
+    } else if (g.grounded()) {
         g.vertical_speed = 7;
     }
 }
 pub fn move(g: *Game, forward: f32, right: f32, up: f32) void {
-    if (g.flying) g.eye.y = std.math.clamp(g.eye.y + std.math.clamp(up, -1, 1) * 0.2, 2.5, 60);
+    if (g.flying and up != 0) g.vertical(g.eye.y + std.math.clamp(up, -1, 1) * 0.2);
     const len = forward * forward + right * right;
     if (len == 0 and (!g.flying or up == 0)) return;
     const scale: f32 = if (len > 1) 1 / @sqrt(len) else 1;
@@ -207,8 +269,9 @@ pub fn move(g: *Game, forward: f32, right: f32, up: f32) void {
     const r = right * step;
     const sy = sin(g.yaw);
     const cy = cos(g.yaw);
-    g.eye.x = std.math.clamp(g.eye.x + sy * fw + cy * r, -60, 60);
-    g.eye.z = std.math.clamp(g.eye.z - cy * fw + sy * r, -60, 60);
+    const stairs = g.grounded();
+    g.walk(std.math.clamp(g.eye.x + sy * fw + cy * r, -60, 60), g.eye.z, stairs);
+    g.walk(g.eye.x, std.math.clamp(g.eye.z - cy * fw + sy * r, -60, 60), stairs);
     g.moveRing();
 }
 pub fn aimAt(g: *Game, target: Vec3) void {
@@ -450,9 +513,9 @@ pub fn tick(g: *Game) void {
     g.readPoses();
     if (!g.flying and (g.vertical_speed != 0 or g.eye.y > 2.5)) {
         g.vertical_speed -= 0.3;
-        g.eye.y = @max(2.5, g.eye.y + g.vertical_speed / 60);
-        if (g.eye.y == 2.5) g.vertical_speed = 0;
+        g.vertical(g.eye.y + g.vertical_speed / 60);
     }
+    g.step_offset *= 0.7;
     g.kick *= 0.88;
     if (g.reload > 0) g.reload -= 1;
     // The score is the fraction of the original mass times height that has fallen.

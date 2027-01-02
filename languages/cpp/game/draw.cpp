@@ -16,7 +16,8 @@ Thing thing(Vec3 at, Quat turn, Vec3 half, float shade, Shape shape, Look look, 
 void DrawingList::put_weapon(const Game& game) {
     const float yaw = game.yaw, pitch = game.pitch;
     const Vec3 d = game.aim_dir();
-    const Vec3 mount = game.barrel_base();
+    Vec3 mount = game.barrel_base();
+    mount.y += game.step_offset;
     const Vec3 base = mount - d * (game.kick * 0.5f);
     const float cy = cosine(-yaw * 0.5f), sy = sine(-yaw * 0.5f);
     const float cp = cosine(pitch * 0.5f), sp = sine(pitch * 0.5f);
@@ -55,7 +56,7 @@ void DrawingList::draw(const Game& game, bool show_stress) {
     }
     const Vec3 cam_eye{
         game.eye.x - sine(game.yaw) * (game.kick * 0.12f),
-        game.eye.y + game.kick * 0.04f,
+        game.eye.y + game.step_offset + game.kick * 0.04f,
         game.eye.z + cosine(game.yaw) * (game.kick * 0.12f),
     };
     const float look = game.pitch - 0.1f, c = cosine(look);

@@ -9,6 +9,7 @@ pub struct DrawingList {
 priv fn DrawingList.put_weapon(mut l: DrawingList, g: Game) needs { Gfx } {
     let d = g.aim_dir()
     let mount = g.barrel_base()
+    mount.y += g.step_offset
     let base = mount.minus(d.times(g.kick * 0.5))
     let cy = cos(-g.yaw * 0.5)
     let sy = sin(-g.yaw * 0.5)
@@ -75,7 +76,7 @@ pub fn DrawingList.draw(mut l: DrawingList, g: Game, show_stress: bool) needs { 
             damage: st.damage,
         })
     }
-    let eye = v3(g.eye.x - sin(g.yaw) * (g.kick * 0.12), g.eye.y + g.kick * 0.04, g.eye.z + cos(g.yaw) * (g.kick * 0.12))
+    let eye = v3(g.eye.x - sin(g.yaw) * (g.kick * 0.12), g.eye.y + g.step_offset + g.kick * 0.04, g.eye.z + cos(g.yaw) * (g.kick * 0.12))
     let look = g.pitch - 0.1
     let c = cos(look)
     let direction = v3(sin(g.yaw) * c, sin(look), -cos(g.yaw) * c)

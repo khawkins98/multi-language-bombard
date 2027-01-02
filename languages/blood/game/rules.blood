@@ -99,6 +99,7 @@ pub struct Game {
     yaw: f32 = 0.0
     pitch: f32 = 0.06
     kick: f32 = 0.0
+    step_offset: f32 = 0.0
     flying: bool = false
     vertical_speed: f32 = 0.0
     ring: Vec3 = Vec3 {}
@@ -192,19 +193,79 @@ pub fn Game.turn(mut g: Game, dx: f32, dy: f32) needs { Phys } {
     g.move_ring()
 }
 
+// Clip a vertical line against the three pairs of faces of each live box.
+// The projected foot radius also covers gaps between neighbouring planks.
+priv struct Column { dx: f32, dz: f32, lo: f32, hi: f32 }
+priv struct Clearance { floor: f32 = 2.5, ceiling: f32 = 60.0 }
+
+priv fn Column.clip(mut line: Column, a: f32, b: f32, c: f32, half: f32) -> bool {
+    let offset = a * line.dx + c * line.dz
+    let extent = half + 0.28 * (a * a + c * c).sqrt()
+    if b.abs() < 0.0001 { return offset.abs() <= extent }
+    let centre = -offset / b
+    let reach = extent / b.abs()
+    line.lo = std.f32.max(line.lo, centre - reach)
+    line.hi = std.f32.min(line.hi, centre + reach)
+    line.lo <= line.hi
+}
+
+priv fn Game.clearance(g: Game, x: f32, z: f32, rise: f32) -> Clearance {
+    let room = Clearance {}
+    let parts = g.parts.view_of()
+    let poses = g.poses.view_of()
+    for i in 0..parts.len() {
+        let part = parts[i]
+        if !part.live || part.mass == 0.0 || part.material == .Cloth { continue }
+        let pose = poses[i]
+        let h = part.half
+        let span = h.x + h.y + h.z + 0.5
+        let line = Column { dx: x - pose.at.x, dz: z - pose.at.z, lo: -span, hi: span }
+        if line.dx.abs() > span || line.dz.abs() > span { continue }
+        let q = pose.turn
+        let (u, v, w, t) = (q.x, q.y, q.z, q.w)
+        if !line.clip(1.0-2.0*(v*v+w*w), 2.0*(u*v+t*w), 2.0*(u*w-t*v), h.x) { continue }
+        if !line.clip(2.0*(u*v-t*w), 1.0-2.0*(u*u+w*w), 2.0*(v*w+t*u), h.y) { continue }
+        if !line.clip(2.0*(u*w+t*v), 2.0*(v*w-t*u), 1.0-2.0*(u*u+v*v), h.z) { continue }
+        let top = pose.at.y + line.hi + EYE.y
+        let bottom = pose.at.y + line.lo - 0.15
+        // Debris can land inside the player. Leave a vertical escape route.
+        if x == g.eye.x && z == g.eye.z && bottom < g.eye.y - 0.02 && top > g.eye.y + rise { continue }
+        if top <= g.eye.y + rise { room.floor = std.f32.max(room.floor, top) }
+        else { room.ceiling = std.f32.min(room.ceiling, bottom) }
+    }
+    room
+}
+
+priv fn Game.grounded(g: Game) -> bool {
+    !g.flying && g.vertical_speed == 0.0 && (g.eye.y == EYE.y || g.clearance(g.eye.x, g.eye.z, 0.02).floor >= g.eye.y - 0.02)
+}
+
+priv fn Game.vertical(mut g: Game, target: f32) {
+    let room = g.clearance(g.eye.x, g.eye.z, 0.02)
+    g.eye.y = std.f32.clamp(target, room.floor, std.f32.max(room.floor, room.ceiling))
+    if g.eye.y != target { g.vertical_speed = 0.0 }
+}
+
+priv fn Game.walk(mut g: Game, x: f32, z: f32, stairs: bool) {
+    if x == g.eye.x && z == g.eye.z { return }
+    let room = g.clearance(x, z, if stairs { 0.43 } else { 0.02 })
+    let y = if stairs && room.floor >= g.eye.y - 0.43 { room.floor } else { std.f32.max(room.floor, g.eye.y) }
+    if y > room.ceiling + 0.0001 { return }
+    g.step_offset = std.f32.clamp(g.step_offset + (g.eye.y - y), -0.5, std.f32.min(0.5, room.ceiling - y))
+    g.eye = v3(x, y, z)
+}
+
 pub fn Game.jump(mut g: Game, toggle_flight: bool) {
     if toggle_flight {
         g.flying = !g.flying
         g.vertical_speed = 0.0
-    } else if !g.flying && g.eye.y == EYE.y {
+    } else if g.grounded() {
         g.vertical_speed = 7.0
     }
 }
 
 pub fn Game.move_player(mut g: Game, forward: f32, right: f32, up: f32) needs { Phys } {
-    if g.flying {
-        g.eye.y = std.f32.clamp(g.eye.y + std.f32.clamp(up, -1.0, 1.0) * MOVE_STEP, EYE.y, MOVE_LIMIT)
-    }
+    if g.flying && up != 0.0 { g.vertical(g.eye.y + std.f32.clamp(up, -1.0, 1.0) * MOVE_STEP) }
     let len_sq = forward * forward + right * right
     if len_sq == 0.0 && (!g.flying || up == 0.0) { return }
     let scale: f32 = if len_sq > 1.0 { 1.0 / len_sq.sqrt() } else { 1.0 }
@@ -213,8 +274,9 @@ pub fn Game.move_player(mut g: Game, forward: f32, right: f32, up: f32) needs { 
     let r = right * step
     let sy = sin(g.yaw)
     let cy = cos(g.yaw)
-    g.eye.x = std.f32.clamp((g.eye.x + sy * f) + cy * r, -MOVE_LIMIT, MOVE_LIMIT)
-    g.eye.z = std.f32.clamp((g.eye.z - cy * f) + sy * r, -MOVE_LIMIT, MOVE_LIMIT)
+    let stairs = g.grounded()
+    g.walk(std.f32.clamp((g.eye.x + sy * f) + cy * r, -MOVE_LIMIT, MOVE_LIMIT), g.eye.z, stairs)
+    g.walk(g.eye.x, std.f32.clamp((g.eye.z - cy * f) + sy * r, -MOVE_LIMIT, MOVE_LIMIT), stairs)
     g.move_ring()
 }
 
@@ -513,9 +575,9 @@ pub fn Game.tick(mut g: Game) needs { Phys, Speaker } {
     g.read_poses()
     if !g.flying && (g.vertical_speed != 0.0 || g.eye.y > EYE.y) {
         g.vertical_speed -= 0.3
-        g.eye.y = std.f32.max(EYE.y, g.eye.y + g.vertical_speed / 60.0)
-        if g.eye.y == EYE.y { g.vertical_speed = 0.0 }
+        g.vertical(g.eye.y + g.vertical_speed / 60.0)
     }
+    g.step_offset *= 0.7
     g.kick *= 0.88
     if g.reload > 0 { g.reload -= 1 }
     let total = g.standing()

@@ -16,7 +16,8 @@ const max_weapon = 32;
 
 fn weapon(g: *const Game, out: []io.Thing) usize {
     const d = g.direction();
-    const mount = g.base();
+    var mount = g.base();
+    mount.y += g.step_offset;
     const base = mount.sub(d.mul(g.kick * 0.5));
     const cy = cos(-g.yaw * 0.5);
     const sy = sin(-g.yaw * 0.5);
@@ -57,7 +58,7 @@ pub fn draw(g: *Game, show_stress: bool) void {
         things[n].stress = if (show_stress) stress else .{ .damage = stress.damage };
         n += 1;
     }
-    const eye = v(g.eye.x - sin(g.yaw) * (g.kick * 0.12), g.eye.y + g.kick * 0.04, g.eye.z + cos(g.yaw) * (g.kick * 0.12));
+    const eye = v(g.eye.x - sin(g.yaw) * (g.kick * 0.12), g.eye.y + g.step_offset + g.kick * 0.04, g.eye.z + cos(g.yaw) * (g.kick * 0.12));
     const look = g.pitch - 0.1;
     const c = cos(look);
     io.gfx_frame(things.ptr, n, &.{ .eye = eye, .direction = v(sin(g.yaw) * c, sin(look), -cos(g.yaw) * c) });

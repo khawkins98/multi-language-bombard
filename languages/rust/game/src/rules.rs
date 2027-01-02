@@ -146,6 +146,7 @@ pub struct Game {
     pub yaw: f32,
     pub pitch: f32,
     pub kick: f32,
+    pub step_offset: f32,
     pub flying: bool,
     vertical_speed: f32,
     pub ring: Vec3,
@@ -262,18 +263,71 @@ impl Game {
         self.move_ring();
     }
 
+    // Clip a vertical line against the three pairs of faces of each live box.
+    // The projected foot radius also covers gaps between neighbouring planks.
+    fn clearance(&self, x: f32, z: f32, rise: f32) -> (f32, f32) {
+        let (mut floor, mut ceiling) = (EYE.y, MOVE_LIMIT);
+        for (part, pose) in self.parts.iter().zip(&self.poses) {
+            if !part.live || part.mass == 0.0 || part.material == Material::Cloth { continue; }
+            let h = part.half;
+            let (dx, dz, span) = (x - pose.at.x, z - pose.at.z, h.x + h.y + h.z + 0.5);
+            if dx.abs() > span || dz.abs() > span { continue; }
+            let (mut lo, mut hi) = (-span, span);
+            let mut clip = |a: f32, b: f32, c: f32, half: f32| {
+                let offset = a * dx + c * dz;
+                let extent = half + 0.28 * (a * a + c * c).sqrt();
+                if b.abs() < 0.0001 { return offset.abs() <= extent; }
+                let (centre, reach) = (-offset / b, extent / b.abs());
+                lo = lo.max(centre - reach);
+                hi = hi.min(centre + reach);
+                lo <= hi
+            };
+            let Quat { x: u, y: v, z: w, w: t } = pose.turn;
+            if !clip(1.0-2.0*(v*v+w*w), 2.0*(u*v+t*w), 2.0*(u*w-t*v), h.x)
+                || !clip(2.0*(u*v-t*w), 1.0-2.0*(u*u+w*w), 2.0*(v*w+t*u), h.y)
+                || !clip(2.0*(u*w+t*v), 2.0*(v*w-t*u), 1.0-2.0*(u*u+v*v), h.z) { continue; }
+            let top = pose.at.y + hi + EYE.y;
+            let bottom = pose.at.y + lo - 0.15;
+            // Debris can land inside the player. Leave a vertical escape route.
+            if x == self.eye.x && z == self.eye.z && bottom < self.eye.y - 0.02 && top > self.eye.y + rise { continue; }
+            if top <= self.eye.y + rise { floor = floor.max(top); }
+            else { ceiling = ceiling.min(bottom); }
+        }
+        (floor, ceiling)
+    }
+
+    fn grounded(&self) -> bool {
+        !self.flying && self.vertical_speed == 0.0
+            && (self.eye.y == EYE.y || self.clearance(self.eye.x, self.eye.z, 0.02).0 >= self.eye.y - 0.02)
+    }
+
+    fn vertical(&mut self, target: f32) {
+        let (floor, ceiling) = self.clearance(self.eye.x, self.eye.z, 0.02);
+        self.eye.y = target.clamp(floor, floor.max(ceiling));
+        if self.eye.y != target { self.vertical_speed = 0.0; }
+    }
+
+    fn walk(&mut self, x: f32, z: f32, stairs: bool) {
+        if x == self.eye.x && z == self.eye.z { return; }
+        let (floor, ceiling) = self.clearance(x, z, if stairs { 0.43 } else { 0.02 });
+        let y = if stairs && floor >= self.eye.y - 0.43 { floor } else { floor.max(self.eye.y) };
+        if y > ceiling + 0.0001 { return; }
+        self.step_offset = (self.step_offset + (self.eye.y - y)).clamp(-0.5, (ceiling - y).min(0.5));
+        self.eye = v3(x, y, z);
+    }
+
     pub fn jump(&mut self, toggle_flight: bool) {
         if toggle_flight {
             self.flying = !self.flying;
             self.vertical_speed = 0.0;
-        } else if !self.flying && self.eye.y == EYE.y {
+        } else if self.grounded() {
             self.vertical_speed = 7.0;
         }
     }
 
     pub fn move_by(&mut self, forward: f32, right: f32, up: f32) {
-        if self.flying {
-            self.eye.y = (self.eye.y + up.clamp(-1.0, 1.0) * MOVE_STEP).clamp(EYE.y, MOVE_LIMIT);
+        if self.flying && up != 0.0 {
+            self.vertical(self.eye.y + up.clamp(-1.0, 1.0) * MOVE_STEP);
         }
         let len_sq = forward * forward + right * right;
         if len_sq == 0.0 && (!self.flying || up == 0.0) {
@@ -284,8 +338,9 @@ impl Game {
         let f = forward * step;
         let r = right * step;
         let (sy, cy) = (sin(self.yaw), cos(self.yaw));
-        self.eye.x = ((self.eye.x + sy * f) + cy * r).clamp(-MOVE_LIMIT, MOVE_LIMIT);
-        self.eye.z = ((self.eye.z - cy * f) + sy * r).clamp(-MOVE_LIMIT, MOVE_LIMIT);
+        let stairs = self.grounded();
+        self.walk(((self.eye.x + sy * f) + cy * r).clamp(-MOVE_LIMIT, MOVE_LIMIT), self.eye.z, stairs);
+        self.walk(self.eye.x, ((self.eye.z - cy * f) + sy * r).clamp(-MOVE_LIMIT, MOVE_LIMIT), stairs);
         self.move_ring();
     }
 
@@ -607,11 +662,9 @@ impl Game {
         self.read_poses();
         if !self.flying && (self.vertical_speed != 0.0 || self.eye.y > EYE.y) {
             self.vertical_speed -= 0.3;
-            self.eye.y = (self.eye.y + self.vertical_speed / 60.0).max(EYE.y);
-            if self.eye.y == EYE.y {
-                self.vertical_speed = 0.0;
-            }
+            self.vertical(self.eye.y + self.vertical_speed / 60.0);
         }
+        self.step_offset *= 0.7;
         self.kick *= 0.88;
         self.reload = self.reload.saturating_sub(1);
         let total = self.standing();
