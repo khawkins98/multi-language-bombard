@@ -124,17 +124,68 @@ void Game::turn(float dx, float dy) {
     move_ring();
 }
 
+// Clip a vertical line against the three pairs of faces of each live box.
+// The projected foot radius also covers gaps between neighbouring planks.
+Game::Clearance Game::clearance(float x, float z, float rise) const {
+    Clearance room;
+    for (const auto& [part, pose] : std::views::zip(parts, poses)) {
+        if (!part.live || !part.mass || part.material == Material::Cloth) continue;
+        const Vec3 h = part.half;
+        const float dx = x - pose.at.x, dz = z - pose.at.z, span = h.x + h.y + h.z + 0.5f;
+        if (std::abs(dx) > span || std::abs(dz) > span) continue;
+        float lo = -span, hi = span;
+        const auto clip = [&](float a, float b, float c, float half) {
+            const float offset = a * dx + c * dz;
+            const float extent = half + 0.28f * std::sqrt(a * a + c * c);
+            if (std::abs(b) < 0.0001f) return std::abs(offset) <= extent;
+            const float centre = -offset / b, reach = extent / std::abs(b);
+            lo = std::max(lo, centre - reach);
+            hi = std::min(hi, centre + reach);
+            return lo <= hi;
+        };
+        const auto [u, v, w, t] = pose.turn;
+        if (!clip(1-2*(v*v+w*w), 2*(u*v+t*w), 2*(u*w-t*v), h.x)
+            || !clip(2*(u*v-t*w), 1-2*(u*u+w*w), 2*(v*w+t*u), h.y)
+            || !clip(2*(u*w+t*v), 2*(v*w-t*u), 1-2*(u*u+v*v), h.z)) continue;
+        const float top = pose.at.y + hi + 2.5f, bottom = pose.at.y + lo - 0.15f;
+        // Debris can land inside the player. Leave a vertical escape route.
+        if (x == eye.x && z == eye.z && bottom < eye.y - 0.02f && top > eye.y + rise) continue;
+        if (top <= eye.y + rise) room.floor = std::max(room.floor, top);
+        else room.ceiling = std::min(room.ceiling, bottom);
+    }
+    return room;
+}
+
+bool Game::grounded() const {
+    return !flying && !vertical_speed && (eye.y == 2.5f || clearance(eye.x, eye.z, 0.02f).floor >= eye.y - 0.02f);
+}
+
+void Game::vertical(float target) {
+    const auto [floor, ceiling] = clearance(eye.x, eye.z, 0.02f);
+    eye.y = std::clamp(target, floor, std::max(floor, ceiling));
+    if (eye.y != target) vertical_speed = 0;
+}
+
+void Game::walk(float x, float z, bool stairs) {
+    if (x == eye.x && z == eye.z) return;
+    const auto [floor, ceiling] = clearance(x, z, stairs ? 0.43f : 0.02f);
+    const float y = stairs && floor >= eye.y - 0.43f ? floor : std::max(floor, eye.y);
+    if (y > ceiling + 0.0001f) return;
+    step_offset = std::clamp(step_offset + (eye.y - y), -0.5f, std::min(0.5f, ceiling - y));
+    eye = {x, y, z};
+}
+
 void Game::jump(bool toggle_flight) {
     if (toggle_flight) {
         flying = !flying;
         vertical_speed = 0;
-    } else if (!flying && eye.y == 2.5f) {
+    } else if (grounded()) {
         vertical_speed = 7;
     }
 }
 
 void Game::move(float forward, float right, float up) {
-    if (flying) eye.y = std::clamp(eye.y + std::clamp(up, -1.0f, 1.0f) * 0.2f, 2.5f, 60.0f);
+    if (flying && up) vertical(eye.y + std::clamp(up, -1.0f, 1.0f) * 0.2f);
     const float len_sq = forward * forward + right * right;
     if (len_sq == 0.0f && (!flying || up == 0)) return;
     const float scale = len_sq > 1.0f ? 1.0f / std::sqrt(len_sq) : 1.0f;
@@ -142,8 +193,9 @@ void Game::move(float forward, float right, float up) {
     const float f = forward * step;
     const float r = right * step;
     const float sy = sine(yaw), cy = cosine(yaw);
-    eye.x = std::clamp((eye.x + sy * f) + cy * r, -60.0f, 60.0f);
-    eye.z = std::clamp((eye.z - cy * f) + sy * r, -60.0f, 60.0f);
+    const bool stairs = grounded();
+    walk(std::clamp((eye.x + sy * f) + cy * r, -60.0f, 60.0f), eye.z, stairs);
+    walk(eye.x, std::clamp((eye.z - cy * f) + sy * r, -60.0f, 60.0f), stairs);
     move_ring();
 }
 
@@ -391,9 +443,9 @@ void Game::tick() {
     read_poses();
     if (!flying && (vertical_speed != 0 || eye.y > 2.5f)) {
         vertical_speed -= 0.3f;
-        eye.y = std::max(2.5f, eye.y + vertical_speed / 60.0f);
-        if (eye.y == 2.5f) vertical_speed = 0;
+        vertical(eye.y + vertical_speed / 60.0f);
     }
+    step_offset *= 0.7f;
     kick *= 0.88f;
     if (reload > 0) reload--;
     const float total = standing();

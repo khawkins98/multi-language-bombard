@@ -318,10 +318,25 @@ export function buildLevel(level, add, weld, limbJoint, dummies) {
 
     // Alternate half stones at the ends. Narrow pairs of stones leave an
     // opening through two courses, with a full stone spanning it above.
-    function curtain(x, z, angle, length, count, rows) {
+    function curtain(x, z, angle, length, count, rows, gate) {
         const width = length / count;
         const turn = [0, Math.sin(angle * 0.5), 0, Math.cos(angle * 0.5)];
         for (let r = 0; r <= rows; r++) {
+            // Leave a three-metre passage. The lintel bears on both jambs.
+            if (gate && r < 6) {
+                const edge = r === 5 ? 1.8 : 1.2;
+                const half = (length * 0.5 - edge) * 0.25;
+                const y = (r + 0.5) * 0.6;
+                for (let k = 0; k < 2; k++) {
+                    const offset = edge + (2.0 * k + 1.0) * half;
+                    add([-offset, y, z], [half - 0.005, 0.3, 0.3], "stone");
+                    add([offset, y, z], [half - 0.005, 0.3, 0.3], "stone");
+                }
+                if (r === 5) {
+                    add([0.0, y, z], [1.795, 0.3, 0.3], "stone");
+                }
+                continue;
+            }
             const slit = r === 3 || r === 4;
             const shift = !slit && r < rows && r % 2 === 1;
             for (let i = 0; i < count + Number(shift); i++) {
@@ -356,10 +371,10 @@ export function buildLevel(level, add, weld, limbJoint, dummies) {
             join(right, beam, [1.75, 3, z]);
             beams.push(beam);
             if (canopy) {
-                const pole = add([0, 4.46, z], [0.1, 1.04, 0.1], "timber");
+                const pole = add([0, 4.96, z], [0.1, 1.54, 0.1], "timber");
                 join(beam, pole, [0, 3.3, z]);
-                const sheet = add([0, 5.54, z], [2.4, 0.04, 1.24], "cloth");
-                nail(pole, sheet, [0, 5.5, z]);
+                const sheet = add([0, 6.54, z], [2.4, 0.04, 1.24], "cloth");
+                nail(pole, sheet, [0, 6.5, z]);
             }
         }
         for (let i = 0; i < 8; i++) {
@@ -367,6 +382,11 @@ export function buildLevel(level, add, weld, limbJoint, dummies) {
             const board = add([x, 3.36, 0], [0.24, 0.06, 1.5], "timber");
             nail(beams[0], board, [x, 3.3, -1.25]);
             nail(beams[1], board, [x, 3.3, 1.25]);
+        }
+        // Each timber course supports the shorter one above it. The top is flush with the deck.
+        for (let i = 0; i < 9; i++) {
+            const depth = 2.06 - i * 0.2;
+            add([2.8, (i + 0.5) * 0.38, depth - 1.5], [0.75, 0.19, depth], "timber");
         }
         const mast = post(-1, -3, height, 0.09);
         const flag = add([0.11, height - 0.7, -3], [1, 0.6, 0.04], "cloth");
@@ -376,38 +396,38 @@ export function buildLevel(level, add, weld, limbJoint, dummies) {
     function fort() {
         const side = 1.5707964;
         if (level === 7) {
-            curtain(0, -5, 0, 16, 16, 5);
+            curtain(0, -5, 0, 16, 16, 5, false);
             for (const s of [-1, 1]) {
-                curtain(s * 7.7, 0, side, 9.38, 10, 5);
-                curtain(s * 4.8, 5, 0, 6.4, 6, 5);
+                curtain(s * 7.7, 0, side, 9.38, 10, 5, false);
+                curtain(s * 4.8, 5, 0, 6.4, 6, 5, false);
                 tower(s * 4, 7.6, 9);
             }
             platform(true, 8);
         } else if (level === 8) {
             for (const s of [-1, 1]) {
-                curtain(0, s * 4, 0, 10, 6, 13);
-                curtain(s * 4.7, 0, side, 7.38, 6, 13);
-                for (const x of [-4.3, 4.3]) curtain(x, s * 4.61, 0, 1.4, 1, 15);
+                curtain(0, s * 4, 0, 10, 6, 13, s > 0);
+                curtain(s * 4.7, 0, side, 7.38, 6, 13, false);
+                for (const x of [-4.3, 4.3]) curtain(x, s * 4.61, 0, 1.4, 1, 15, false);
             }
             platform(false, 11);
         } else if (level === 9) {
             for (const s of [-1, 1]) {
-                curtain(0, s * 5, 0, 9.64, 8, 7);
-                curtain(s * 7, 0, side, 5.64, 4, 7);
+                curtain(0, s * 5, 0, 9.64, 8, 7, s > 0);
+                curtain(s * 7, 0, side, 5.64, 4, 7, false);
                 turret(-7, s * 5);
                 turret(7, s * 5);
             }
             platform(false, 9);
         } else {
             for (const s of [-1, 1]) {
-                curtain(0, s * 5, 0, 6.58, 4, 5);
-                curtain(s * 5, 0, side, 6.58, 4, 5);
+                curtain(0, s * 5, 0, 6.58, 4, 5, s > 0);
+                curtain(s * 5, 0, side, 6.58, 4, 5, false);
                 for (const t of [-1, 1]) {
                     const a = s * t * 0.4;
-                    curtain(t * 3.6, s * 5.64, side, 1.86, 2, 5);
-                    curtain(s * 5.64, t * 3.6, 0, 1.86, 2, 5);
-                    curtain(t * 5.98, s * 7.61, -a, 4.54, 4, 6);
-                    curtain(s * 7.61, t * 5.98, a - side, 4.54, 4, 6);
+                    curtain(t * 3.6, s * 5.64, side, 1.86, 2, 5, false);
+                    curtain(s * 5.64, t * 3.6, 0, 1.86, 2, 5, false);
+                    curtain(t * 5.98, s * 7.61, -a, 4.54, 4, 6, false);
+                    curtain(s * 7.61, t * 5.98, a - side, 4.54, 4, 6, false);
                 }
             }
             platform(false, 7);

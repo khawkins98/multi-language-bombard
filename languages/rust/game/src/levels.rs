@@ -475,10 +475,25 @@ fn manor(g: &mut Game, wide: usize, deep: usize, storeys: usize, dummies: usize)
 
 // Alternate half stones at the ends. Narrow pairs of stones leave an
 // opening through two courses, with a full stone spanning it above.
-fn curtain(g: &mut Game, x: f32, z: f32, angle: f32, length: f32, count: usize, rows: usize) {
+fn curtain(g: &mut Game, x: f32, z: f32, angle: f32, length: f32, count: usize, rows: usize, gate: bool) {
     let width = length / (count as f32);
     let turn = Quat { x: 0.0, y: sin(angle * 0.5), z: 0.0, w: cos(angle * 0.5) };
     for r in 0..=rows {
+        // Leave a three-metre passage. The lintel bears on both jambs.
+        if gate && r < 6 {
+            let edge = if r == 5 { 1.8 } else { 1.2 };
+            let half = (length * 0.5 - edge) * 0.25;
+            let y = ((r as f32) + 0.5) * 0.6;
+            for k in 0..2 {
+                let offset = edge + (2.0 * (k as f32) + 1.0) * half;
+                g.add_part(v3(-offset, y, z), v3(half - 0.005, 0.3, 0.3), Material::Stone);
+                g.add_part(v3(offset, y, z), v3(half - 0.005, 0.3, 0.3), Material::Stone);
+            }
+            if r == 5 {
+                g.add_part(v3(0.0, y, z), v3(1.795, 0.3, 0.3), Material::Stone);
+            }
+            continue;
+        }
         let slit = r == 3 || r == 4;
         let shift = !slit && r < rows && r % 2 == 1;
         for i in 0..count + usize::from(shift) {
@@ -514,10 +529,10 @@ fn platform(g: &mut Game, canopy: bool, height: f32) {
         join(right, beam, v3(1.75, 3.0, z));
         beams[k] = beam;
         if canopy {
-            let pole = g.add_part(v3(0.0, 4.46, z), v3(0.1, 1.04, 0.1), Material::Timber);
+            let pole = g.add_part(v3(0.0, 4.96, z), v3(0.1, 1.54, 0.1), Material::Timber);
             join(beam, pole, v3(0.0, 3.3, z));
-            let sheet = g.add_part(v3(0.0, 5.54, z), v3(2.4, 0.04, 1.24), Material::Cloth);
-            nail(pole, sheet, v3(0.0, 5.5, z));
+            let sheet = g.add_part(v3(0.0, 6.54, z), v3(2.4, 0.04, 1.24), Material::Cloth);
+            nail(pole, sheet, v3(0.0, 6.5, z));
         }
     }
     for i in 0..8 {
@@ -525,6 +540,11 @@ fn platform(g: &mut Game, canopy: bool, height: f32) {
         let board = g.add_part(v3(x, 3.36, 0.0), v3(0.24, 0.06, 1.5), Material::Timber);
         nail(beams[0], board, v3(x, 3.3, -1.25));
         nail(beams[1], board, v3(x, 3.3, 1.25));
+    }
+    // Each timber course supports the shorter one above it. The top is flush with the deck.
+    for i in 0..9 {
+        let depth = 2.06 - (i as f32) * 0.2;
+        g.add_part(v3(2.8, ((i as f32) + 0.5) * 0.38, depth - 1.5), v3(0.75, 0.19, depth), Material::Timber);
     }
     let mast = post(g, -1.0, -3.0, height, 0.09);
     let flag = g.add_part(v3(0.11, height - 0.7, -3.0), v3(1.0, 0.6, 0.04), Material::Cloth);
@@ -534,40 +554,40 @@ fn platform(g: &mut Game, canopy: bool, height: f32) {
 fn fort(g: &mut Game, level: Level) {
     let side = 1.5707964;
     if level == Level::RomanFort {
-        curtain(g, 0.0, -5.0, 0.0, 16.0, 16, 5);
+        curtain(g, 0.0, -5.0, 0.0, 16.0, 16, 5, false);
         for s in [-1.0, 1.0] {
-            curtain(g, s * 7.7, 0.0, side, 9.38, 10, 5);
-            curtain(g, s * 4.8, 5.0, 0.0, 6.4, 6, 5);
+            curtain(g, s * 7.7, 0.0, side, 9.38, 10, 5, false);
+            curtain(g, s * 4.8, 5.0, 0.0, 6.4, 6, 5, false);
             tower(g, s * 4.0, 7.6, 9);
         }
         platform(g, true, 8.0);
     } else if level == Level::SquareKeep {
         for s in [-1.0, 1.0] {
-            curtain(g, 0.0, s * 4.0, 0.0, 10.0, 6, 13);
-            curtain(g, s * 4.7, 0.0, side, 7.38, 6, 13);
+            curtain(g, 0.0, s * 4.0, 0.0, 10.0, 6, 13, s > 0.0);
+            curtain(g, s * 4.7, 0.0, side, 7.38, 6, 13, false);
             for x in [-4.3, 4.3] {
-                curtain(g, x, s * 4.61, 0.0, 1.4, 1, 15);
+                curtain(g, x, s * 4.61, 0.0, 1.4, 1, 15, false);
             }
         }
         platform(g, false, 11.0);
     } else if level == Level::RoundCastle {
         for s in [-1.0, 1.0] {
-            curtain(g, 0.0, s * 5.0, 0.0, 9.64, 8, 7);
-            curtain(g, s * 7.0, 0.0, side, 5.64, 4, 7);
+            curtain(g, 0.0, s * 5.0, 0.0, 9.64, 8, 7, s > 0.0);
+            curtain(g, s * 7.0, 0.0, side, 5.64, 4, 7, false);
             turret(g, -7.0, s * 5.0);
             turret(g, 7.0, s * 5.0);
         }
         platform(g, false, 9.0);
     } else {
         for s in [-1.0, 1.0] {
-            curtain(g, 0.0, s * 5.0, 0.0, 6.58, 4, 5);
-            curtain(g, s * 5.0, 0.0, side, 6.58, 4, 5);
+            curtain(g, 0.0, s * 5.0, 0.0, 6.58, 4, 5, s > 0.0);
+            curtain(g, s * 5.0, 0.0, side, 6.58, 4, 5, false);
             for t in [-1.0, 1.0] {
                 let a = s * t * 0.4;
-                curtain(g, t * 3.6, s * 5.64, side, 1.86, 2, 5);
-                curtain(g, s * 5.64, t * 3.6, 0.0, 1.86, 2, 5);
-                curtain(g, t * 5.98, s * 7.61, -a, 4.54, 4, 6);
-                curtain(g, s * 7.61, t * 5.98, a - side, 4.54, 4, 6);
+                curtain(g, t * 3.6, s * 5.64, side, 1.86, 2, 5, false);
+                curtain(g, s * 5.64, t * 3.6, 0.0, 1.86, 2, 5, false);
+                curtain(g, t * 5.98, s * 7.61, -a, 4.54, 4, 6, false);
+                curtain(g, s * 7.61, t * 5.98, a - side, 4.54, 4, 6, false);
             }
         }
         platform(g, false, 7.0);

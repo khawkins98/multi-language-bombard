@@ -16,7 +16,8 @@ pub struct DrawingList {
 impl DrawingList {
     fn put_weapon(&mut self, game: &Game) {
         let d = game.aim_dir();
-        let mount = game.barrel_base();
+        let mut mount = game.barrel_base();
+        mount.y += game.step_offset;
         let base = mount - d * (game.kick * 0.5);
         let (cy, sy) = (cos(-game.yaw * 0.5), sin(-game.yaw * 0.5));
         let (cp, sp) = (cos(game.pitch * 0.5), sin(game.pitch * 0.5));
@@ -61,7 +62,7 @@ impl DrawingList {
         }
         let eye = v3(
             game.eye.x - sin(game.yaw) * (game.kick * 0.12),
-            game.eye.y + game.kick * 0.04,
+            game.eye.y + game.step_offset + game.kick * 0.04,
             game.eye.z + cos(game.yaw) * (game.kick * 0.12),
         );
         let look = game.pitch - 0.1;

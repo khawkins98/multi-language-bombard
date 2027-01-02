@@ -43,10 +43,10 @@ const FLIGHT_PLAY = {
     shots: [[200, 0, [0, 1, 2]]],
 };
 const FORTS = [
-    { level: 7, parts: 566, shots: 10, target: [4, 1, 9.8] },
-    { level: 8, parts: 453, shots: 6, target: [0, 1, 4.3] },
-    { level: 9, parts: 761, shots: 8, target: [-7, 1, 7] },
-    { level: 10, parts: 433, shots: 12, target: [6, 1, 8] },
+    { level: 7, parts: 575, shots: 10, target: [4, 1, 9.8] },
+    { level: 8, parts: 449, shots: 6, target: [0, 1, 4.3] },
+    { level: 9, parts: 745, shots: 8, target: [-7, 1, 7] },
+    { level: 10, parts: 444, shots: 12, target: [6, 1, 8] },
 ];
 const ALL_PLAYS = [...PLAYS, WASD_PLAY, FLIGHT_PLAY, ...FORTS.map(({ level, target }) => ({
     name: LEVELS[level], level, steps: 320, shots: [[160, 0, target], [225, 1, target]],
@@ -251,11 +251,12 @@ async function rules({ game: language }) {
 
     // WASD movement, yaw wrapping, clamping, game_start reset, game_read[15..19], and firing from a moved position.
     let drawn = null, drawnCount = 0;
-    let view;
+    let view, cameraHeight;
     const capture = { frame(things, count, eye, direction) {
         drawn = Float32Array.from(things);
         drawnCount = count;
         view = [...direction];
+        cameraHeight = eye[1];
     } };
     const sounds = [];
     const mover = await newGame(language, "cpp", capture, (sound, energy, x, y, z) => sounds.push({ sound, energy, x, y, z }));
@@ -413,6 +414,92 @@ async function rules({ game: language }) {
         check(fired && empty && drawWeapon().length === expected.length && WEAPONS[i].empty.length < WEAPONS[i].loaded.length,
             name + " disappears on firing and reloads only when ammunition remains");
     }
+
+    // Approach the gate, turn right inside, climb to the landing and cross to the deck.
+    const walk = (forward, right, ticks, up = 0) => {
+        for (let i = 0; i < ticks; i++) mover.move(forward, right, up);
+    };
+    const height = () => mover.read("eyeY");
+    for (const { level, parts } of FORTS) {
+        const name = LEVELS[level];
+        mover.start(level);
+        settle(mover);
+        walk(0.5, 0, 268);
+        walk(0, 0.5, 28);
+        check(near(mover.read("eyeZ"), 3.2, 0.001) && near(mover.read("eyeX"), 2.8) && height() === 2.5,
+            name + " lets the player enter through the gate");
+        let smooth = true, last = height();
+        for (let i = 0; i < 42; i++) {
+            mover.move(0.5, 0);
+            step(mover);
+            mover.draw({});
+            smooth &&= Math.abs(cameraHeight - last) < 0.2;
+            last = cameraHeight;
+        }
+        check(smooth && near(height(), 5.92, 0.03) && near(mover.read("eyeZ"), -1, 0.001),
+            name + " climbs the staircase smoothly without jumping");
+        walk(0, -0.5, 19);
+        mover.jump();
+        step(mover, 24);
+        const apex = height();
+        step(mover, 40);
+        check(apex > 7 && near(height(), 5.92, 0.03) && near(mover.read("eyeX"), 0.9),
+            name + " supports jumping and landing on the deck");
+        walk(0, 0.5, 19);
+        walk(-0.5, 0, 42);
+        check(height() === 2.5 && near(mover.read("eyeZ"), 3.2, 0.001), name + " follows the steps back down");
+        walk(0, -0.5, 28);
+        walk(0.5, 0, 32);
+        mover.jump();
+        step(mover, 7);
+        check(near(mover.read("eyeZ"), 0, 0.001) && near(height(), 3.15, 0.02),
+            name + " allows passage underneath and stops jumps at the boards");
+        step(mover, 25);
+        walk(0.5, 0, 70);
+        const back = mover.read("eyeZ");
+        walk(0.4, 0.3, 10);
+        check(near(back, level === 8 ? -3.4 : -4.4, 0.11) && near(mover.read("eyeZ"), back, 0.11)
+            && mover.read("eyeX") > 0.55 && height() === 2.5 && mover.read("parts") === parts && !mover.read("broken"),
+            name + " blocks forward movement and allows sliding along the wall without damage");
+    }
+    mover.start(8);
+    settle(mover);
+    mover.jump(true);
+    walk(1, 0, 150);
+    walk(0, 0, 40, 1);
+    check(near(height(), 3.15, 0.02), "flight stops beneath the platform");
+    walk(-1, 0, 12);
+    check(near(mover.read("eyeZ"), 0.8, 0.01), "a crossbeam blocks flight at ceiling height");
+    walk(0, 0, 5, -1);
+    walk(-1, 0, 8);
+    walk(0, 0, 25, 1);
+    walk(1, 0, 12);
+    walk(0, 0, 40, -1);
+    check(near(height(), 5.92, 0.03), "flight lands on the top of a thin platform");
+    mover.jump(true);
+    walk(-0.5, 0, 21);
+    step(mover, 5);
+    const falling = height();
+    step(mover, 45);
+    check(falling > 5 && falling < 5.9 && height() === 2.5, "walking off a platform falls to the courtyard");
+
+    // Blast the deck out from under a stationary player. Detached boards can
+    // settle across their feet, but should never leave them trapped there.
+    const debris = await newPhysics("cpp"), explorer = await newGame(language, debris);
+    explorer.start(8);
+    step(explorer, 120);
+    explorer.jump(true);
+    for (let i = 0; i < 150; i++) explorer.move(1, 0, i < 55 ? 1 : 0);
+    explorer.jump(true);
+    step(explorer, 60);
+    const onDeck = near(explorer.read("eyeY"), 5.92, 0.03);
+    debris.x.phys_blast(debris.h, 0, 3.7, 0, 3.5, 12000);
+    step(explorer, 140);
+    check(onDeck && explorer.read("broken") > 0 && explorer.read("eyeY") < 5,
+        "the player falls when the supporting boards break away");
+    explorer.jump(true);
+    for (let i = 0; i < 60; i++) explorer.move(0, 0, 1);
+    check(explorer.read("eyeY") > 12, "the player can fly clear of overlapping debris");
 
     // Timber beam splitting and Sound::Snap on Footbridge boulder impact.
     sounds.length = 0;

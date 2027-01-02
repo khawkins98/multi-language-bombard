@@ -329,10 +329,25 @@ void manor(Game& g, int wide, int deep, int storeys, int dummies) {
 
 // Alternate half stones at the ends. Narrow pairs of stones leave an
 // opening through two courses, with a full stone spanning it above.
-void curtain(Game& g, float x, float z, float angle, float length, int count, int rows) {
+void curtain(Game& g, float x, float z, float angle, float length, int count, int rows, bool gate) {
     const auto width = length / static_cast<float>(count);
     const auto turn = Quat{0, sine(angle * 0.5f), 0, cosine(angle * 0.5f)};
     for (int r = 0; r <= rows; r++) {
+        // Leave a three-metre passage. The lintel bears on both jambs.
+        if (gate && r < 6) {
+            const auto edge = r == 5 ? 1.8f : 1.2f;
+            const auto half = (length * 0.5f - edge) * 0.25f;
+            const auto y = (static_cast<float>(r) + 0.5f) * 0.6f;
+            for (int k = 0; k < 2; k++) {
+                const auto offset = edge + (2.0f * static_cast<float>(k) + 1.0f) * half;
+                g.add_part({-offset, y, z}, {half - 0.005f, 0.3f, 0.3f}, Material::Stone);
+                g.add_part({offset, y, z}, {half - 0.005f, 0.3f, 0.3f}, Material::Stone);
+            }
+            if (r == 5) {
+                g.add_part({0.0f, y, z}, {1.795f, 0.3f, 0.3f}, Material::Stone);
+            }
+            continue;
+        }
         const auto slit = r == 3 || r == 4;
         const auto shift = !slit && r < rows && r % 2 == 1;
         for (int i = 0; i < count + static_cast<int>(shift); i++) {
@@ -368,10 +383,10 @@ void platform(Game& g, bool canopy, float height) {
         join(right, beam, {1.75f, 3, z});
         beams[k] = beam;
         if (canopy) {
-            const auto pole = g.add_part({0, 4.46f, z}, {0.1f, 1.04f, 0.1f}, Material::Timber);
+            const auto pole = g.add_part({0, 4.96f, z}, {0.1f, 1.54f, 0.1f}, Material::Timber);
             join(beam, pole, {0, 3.3f, z});
-            const auto sheet = g.add_part({0, 5.54f, z}, {2.4f, 0.04f, 1.24f}, Material::Cloth);
-            nail(pole, sheet, {0, 5.5f, z});
+            const auto sheet = g.add_part({0, 6.54f, z}, {2.4f, 0.04f, 1.24f}, Material::Cloth);
+            nail(pole, sheet, {0, 6.5f, z});
         }
     }
     for (int i = 0; i < 8; i++) {
@@ -379,6 +394,11 @@ void platform(Game& g, bool canopy, float height) {
         const auto board = g.add_part({x, 3.36f, 0}, {0.24f, 0.06f, 1.5f}, Material::Timber);
         nail(beams[0], board, {x, 3.3f, -1.25f});
         nail(beams[1], board, {x, 3.3f, 1.25f});
+    }
+    // Each timber course supports the shorter one above it. The top is flush with the deck.
+    for (int i = 0; i < 9; i++) {
+        const auto depth = 2.06f - static_cast<float>(i) * 0.2f;
+        g.add_part({2.8f, (static_cast<float>(i) + 0.5f) * 0.38f, depth - 1.5f}, {0.75f, 0.19f, depth}, Material::Timber);
     }
     const auto mast = post(g, -1, -3, height, 0.09f);
     const auto flag = g.add_part({0.11f, height - 0.7f, -3}, {1, 0.6f, 0.04f}, Material::Cloth);
@@ -388,40 +408,40 @@ void platform(Game& g, bool canopy, float height) {
 void fort(Game& g, Level level) {
     const auto side = 1.5707964f;
     if (level == Level::RomanFort) {
-        curtain(g, 0, -5, 0, 16, 16, 5);
+        curtain(g, 0, -5, 0, 16, 16, 5, false);
         for (float s : {-1.0f, 1.0f}) {
-            curtain(g, s * 7.7f, 0, side, 9.38f, 10, 5);
-            curtain(g, s * 4.8f, 5, 0, 6.4f, 6, 5);
+            curtain(g, s * 7.7f, 0, side, 9.38f, 10, 5, false);
+            curtain(g, s * 4.8f, 5, 0, 6.4f, 6, 5, false);
             tower(g, s * 4, 7.6f, 9);
         }
         platform(g, true, 8);
     } else if (level == Level::SquareKeep) {
         for (float s : {-1.0f, 1.0f}) {
-            curtain(g, 0, s * 4, 0, 10, 6, 13);
-            curtain(g, s * 4.7f, 0, side, 7.38f, 6, 13);
+            curtain(g, 0, s * 4, 0, 10, 6, 13, s > 0);
+            curtain(g, s * 4.7f, 0, side, 7.38f, 6, 13, false);
             for (float x : {-4.3f, 4.3f}) {
-                curtain(g, x, s * 4.61f, 0, 1.4f, 1, 15);
+                curtain(g, x, s * 4.61f, 0, 1.4f, 1, 15, false);
             }
         }
         platform(g, false, 11);
     } else if (level == Level::RoundCastle) {
         for (float s : {-1.0f, 1.0f}) {
-            curtain(g, 0, s * 5, 0, 9.64f, 8, 7);
-            curtain(g, s * 7, 0, side, 5.64f, 4, 7);
+            curtain(g, 0, s * 5, 0, 9.64f, 8, 7, s > 0);
+            curtain(g, s * 7, 0, side, 5.64f, 4, 7, false);
             turret(g, -7, s * 5);
             turret(g, 7, s * 5);
         }
         platform(g, false, 9);
     } else {
         for (float s : {-1.0f, 1.0f}) {
-            curtain(g, 0, s * 5, 0, 6.58f, 4, 5);
-            curtain(g, s * 5, 0, side, 6.58f, 4, 5);
+            curtain(g, 0, s * 5, 0, 6.58f, 4, 5, s > 0);
+            curtain(g, s * 5, 0, side, 6.58f, 4, 5, false);
             for (float t : {-1.0f, 1.0f}) {
                 const auto a = s * t * 0.4f;
-                curtain(g, t * 3.6f, s * 5.64f, side, 1.86f, 2, 5);
-                curtain(g, s * 5.64f, t * 3.6f, 0, 1.86f, 2, 5);
-                curtain(g, t * 5.98f, s * 7.61f, -a, 4.54f, 4, 6);
-                curtain(g, s * 7.61f, t * 5.98f, a - side, 4.54f, 4, 6);
+                curtain(g, t * 3.6f, s * 5.64f, side, 1.86f, 2, 5, false);
+                curtain(g, s * 5.64f, t * 3.6f, 0, 1.86f, 2, 5, false);
+                curtain(g, t * 5.98f, s * 7.61f, -a, 4.54f, 4, 6, false);
+                curtain(g, s * 7.61f, t * 5.98f, a - side, 4.54f, 4, 6, false);
             }
         }
         platform(g, false, 7);

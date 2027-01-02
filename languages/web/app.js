@@ -342,12 +342,14 @@ async function choose(part, choice) {
 // ---------------------------------------------------------------- actions and stepping
 
 function act(name, ...args) {
-    log.push({ step: steps, since: began === null ? 0 : steps - began, name, args });
+    const action = { step: steps, since: began === null ? 0 : steps - began, name, args };
+    log.push(action);
     if (name === "pick") shot = args[0];
     if (name === "fire" && script) say("");
     let result = false;
     for (const p of panes) {
         const r = p.game[name](...args);
+        if (name === "move" && p.game.read("eyeY") > 2.5) action.elevated = true;
         if (p === primary()) result = r;
     }
     if (name === "jump") showFlight();
@@ -355,6 +357,12 @@ function act(name, ...args) {
 }
 /** Something the player does, which ends any replay. */
 function player(name, ...args) {
+    // Choosing ammunition while the walls settle must not discard a walk.
+    if (name === "pick" && began === null && script && !timed(script)) {
+        shot = args[0];
+        script.push({ name, args });
+        return;
+    }
     if (script) say("");
     script = null;
     return act(name, ...args);
@@ -381,10 +389,20 @@ function step(allTimes, readInput) {
         }
     }
     steps++;
-    if (began === null && !settling()) began = steps;
+    if (began === null && !settling()) {
+        began = steps;
+        // Restore a ground walk against the settled walls before the first playable frame.
+        if (script && !timed(script)) {
+            for (const { name, args } of script) act(name, ...args);
+            script = null;
+            showControls();
+        }
+    }
 }
 
 const fired = (list) => list.some(({ name }) => name === "fire");
+// Jumps and falls from ledges need gravity ticks between moves.
+const timed = (list) => fired(list) || list.some(a => a.name === "jump" || a.elevated);
 
 function start() {
     controls.clear();
@@ -412,14 +430,7 @@ function again() {
     const past = [...log, ...(script ?? [])];
     shot = firstShot;
     start();
-    if (fired(past) || past.some(a => a.name === "jump")) {
-        // Jump height depends on elapsed ticks even before the first shot.
-        script = past;
-    } else {
-        // Restore the view and weapon before the first playable frame of a swap.
-        for (const { name, args } of past) act(name, ...args);
-        showControls();
-    }
+    if (past.length) script = past;
 }
 
 // ---------------------------------------------------------------- frames

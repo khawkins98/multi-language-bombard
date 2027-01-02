@@ -114,11 +114,30 @@ When `stress == 0`, every live part sends `(-1, -1, -1)` for `stress_neg` and
   of 7 m/s. A second press within 300 ms sends `game_jump(h, 1)` instead. This toggles
   flight and clears vertical velocity. In flight the player hovers between moves.
   Otherwise each rules tick subtracts `18 / 60` from velocity, adds `velocity / 60` to
-  `eye.y`, and stops at the ground (`eye.y = 2.5`). As with horizontal movement, the
-  cannon passes through scenery without displacing it.
+  `eye.y`, and stops at the supporting surface or ceiling. Players can jump
+  from any supported surface. Removing that support makes them fall.
+- **Player collisions.** The player extends 2.5 m below the eye and 0.15 m above it,
+  with a horizontal radius of 0.28 m. Test the current poses of live solid boxes,
+  including rubble, without pushing them. Ignore projectiles, dummies and fabric.
+  Intersect a vertical line at the proposed position with each box expanded along
+  its local axes by the player's projected radius. Use the highest reachable top
+  for support and the lowest overhead face for headroom. Allow 0.02 m for settling.
+  Flight respects floors, walls and ceilings too. If a collapse pushes a box
+  into the player by more than 0.02 m, ignore that box for vertical motion
+  until clear so the player can jump or fly out of the wreckage.
+- **Stairs and sliding.** Grounded movement follows steps up or down by up to
+  0.43 m when there is headroom. Larger drops use gravity. Resolve horizontal
+  movement along X then Z so a diagonal move slides along a blocked axis.
+  Smooth each change in step height by offsetting the camera and weapon together
+  by the opposite amount, capped at 0.5 m and limited by headroom. The offset
+  starts at zero and decays by a factor of 0.7 per tick. It never affects collisions
+  or shot trajectories. When switching versions, restore movement after the
+  structures settle. Preserve the timing of moves once the player climbs
+  above ground. Walking off a ledge starts a fall even without a jump.
 - **Moving (`game_move(h, forward, right, up)`).** Works in any phase. In flight first
-  set `eye.y = clamp(eye.y + clamp(up, -1, 1) * 0.2, 2.5, 60)`. The horizontal speed
-  at full input is 12 m/s. The page uses half speed for walking. Exact f32 order:
+  propose `eye.y = clamp(eye.y + clamp(up, -1, 1) * 0.2, 2.5, 60)`. The horizontal speed
+  at full input is 12 m/s. The page uses half speed for walking. Compute the
+  proposed position in this f32 order:
   1. `len_sq = forward * forward + right * right`. If zero, skip to step 7.
   2. `scale = len_sq > 1.0 ? 1.0 / sqrt(len_sq) : 1.0`.
   3. `step = 0.2 * scale`, `f = forward * step`, `r = right * step`.
@@ -141,12 +160,13 @@ When `stress == 0`, every live part sends `(-1, -1, -1)` for `stress_neg` and
     `pitch`.
 - **Weapon rendering.** Each game picks the model for its current shot on every draw.
   Set `loaded` to 1 when reload is zero and ammunition remains for that shot.
-  Model positions are offsets right, up and forward from `barrel_base - aim_dir * (kick * 0.5)`.
+  Model positions are offsets right, up and forward from
+  `barrel_base + (0, step_offset, 0) - aim_dir * (kick * 0.5)`.
   Use `right = (cosine(yaw), 0, sine(yaw))`, `up = cross(right, aim_dir)` and
   `forward = aim_dir`. Compose the aim quaternion with each part's local roll about Z.
   The model is visual only. All weapons use the same muzzle and trajectory calculation.
 - **Camera.** `game_draw` places the camera at
-  `cam_eye = (eye.x - sine(yaw) * (kick * 0.12), eye.y + kick * 0.04, eye.z + cosine(yaw) * (kick * 0.12))`,
+  `cam_eye = (eye.x - sine(yaw) * (kick * 0.12), eye.y + step_offset + kick * 0.04, eye.z + cosine(yaw) * (kick * 0.12))`,
   looking along `yaw` at `pitch - 0.1` radians. Changing ammunition leaves the view steady.
 
 ### Levels
@@ -160,10 +180,10 @@ When `stress == 0`, every live part sends `(-1, -1, -1)` for `stress_neg` and
 | 4 | Small manor | 6 | 6 | 1,226 |
 | 5 | Manor | 8 | 12 | 2,832 |
 | 6 | Great manor | 12 | 20 | 5,228 |
-| 7 | Roman fort | 10 | 0 | 566 |
-| 8 | Square keep | 6 | 0 | 453 |
-| 9 | Round castle | 8 | 0 | 761 |
-| 10 | Star fort | 12 | 0 | 433 |
+| 7 | Roman fort | 10 | 0 | 575 |
+| 8 | Square keep | 6 | 0 | 449 |
+| 9 | Round castle | 8 | 0 | 745 |
+| 10 | Star fort | 12 | 0 | 444 |
 
 Any other number is the siege. The manors are brick walls with mortar joints, glass
 windows, floors of boards on girders and posts, and a flat roof with a parapet.
@@ -183,8 +203,14 @@ alternating merlons.
   0.36 m deep, offset by half a stone from the course below.
 - The star fort has four pointed bastions.
 
-Inside each fort, four timber posts carry a boarded platform and a separate
-mast carries a flag. The Roman fort also has a canopy over the platform.
+Every fort has a walkable front gate. In the keep, round castle and star fort
+a stone lintel spans a 2.4 m wide, 3 m high opening. The first six courses
+of these gate walls use two stones per side, without staggered ends or arrow
+slits.
+
+Inside each fort, nine timber steps on the right rise 0.38 m each to a boarded
+platform on four posts.
+A separate mast carries a flag. The Roman fort also has a canopy over the platform.
 Flags and canopies are rigid cloth panels with breakable attachments.
 The shader draws stripes and a woven pattern on them.
 
