@@ -1,5 +1,191 @@
 # Language evaluation
 
+## All five languages on equal terms (2027-01-02)
+
+Blood, C++ and Rust were evaluated first, then Zig and JavaScript, so the five did not
+get the same scrutiny. This section measures and scores all of them together and lists
+what is still uneven. It uses the sources at `4ec6b4a`, with player collisions and castle
+stairs, plus the Zig optimization below. It supersedes the scores, timings, sizes and
+instruction counts further down.
+
+### Scorecard
+
+These are judgments out of ten for Bombard. Overall is the plain average of the three
+columns. Performance is relative to this field. No study measured human or agent productivity.
+An arrow shows a change from the [first five-language scorecard](#five-language-scorecard).
+
+| Language | Performance | Developer ergonomics | AI ergonomics | Overall |
+| --- | ---: | ---: | ---: | ---: |
+| Rust 1.94 | 9.0 | 8.5 | 9.5 → 9.0 | 9.0 → **8.8** |
+| C++23 | 9.5 | 7.5 | 8.0 | **8.3** |
+| Zig 0.14.1 | 9.0 | 8.0 → 7.5 | 7.5 → 7.0 | 8.2 → **7.8** |
+| Blood 0.0.28 | 8.5 | 6.0 | 6.5 → 7.5 | 7.0 → **7.3** |
+| JavaScript | 4.0 → 4.5 | 8.0 | 7.5 → 7.0 | **6.5** |
+
+The order has not changed. Why each score moved or stayed:
+
+- **Rust:** still has the strongest compiler checks and the fastest renderer. AI ergonomics
+  drops because the earlier score cited clean lint results and no `unsafe`. The lints now fail without
+  anything stopping them, and the module boundary does use `unsafe`.
+- **C++:** still has the fastest solver. It rejects mistakes in unused code, which Zig
+  and JavaScript can miss, but a stale reference builds without a warning.
+- **Zig:** the optimization brought its solver within 6% of C++, but it was already rated level
+  with Rust and uses the most memory on the larger manors. Developer ergonomics drops
+  because Blood was marked down for being pre-1.0 and Zig was not. AI ergonomics drops because
+  wrong types in unused code and stale pointers both build without a warning.
+- **Blood:** 11% to 12% behind C++ in physics, with the largest download. AI ergonomics rises
+  because the earlier score rested on models not knowing the language and overlooked its tools for
+  agents. It comes with a short guide, a skill file, `--json` output and errors that suggest fixes.
+  With `blood check`, all six [deliberate mistakes](README.md#mistakes) are rejected or stop the game,
+  the best result here. It stays below Rust and C++ because 0.0.28 promises no compatibility and the first
+  port needed heavy rework to run fast. Developer ergonomics still reflects the missing language features.
+- **JavaScript:** Small manor takes 52.7 ms, down from 83.8 when it was first scored, but that
+  is still more than four times the Wasm versions. AI ergonomics drops because even an unknown name
+  goes unnoticed until the code runs.
+
+### What has been checked for each language
+
+| Evidence | Blood | C++ | Rust | Zig | JavaScript |
+| --- | --- | --- | --- | --- | --- |
+| Rule, physics, graphics and split-screen checks | 122 | 122 | 122 | 122 | 122 |
+| Replays | Same bits | Same bits | Same bits | Same bits | Finish with finite numbers |
+| Wrecks come to rest (11 checks) | Through matching replays | Direct | Through matching replays | Through matching replays | **Not checked** |
+| Timings, downloads and code size | Yes | Yes | Yes | Yes | Yes |
+| Memory | Wasm linear memory | Wasm linear memory | Wasm linear memory | Wasm linear memory | Separate heap sample |
+| Compiled code inspected | Yes | Yes | Yes | Yes, from this run | Does not apply |
+| Profiled, then optimized | Yes | Yes | Yes | Yes, in this run | Yes |
+| All three parts timed on Apple M5 | Yes | Yes | Yes | **No** | **No** |
+| Tried on a phone | Before optimization | Before optimization | Before optimization | **No** | **No** |
+| [Deliberate mistakes](README.md#mistakes) | Six | Six | Six | Six, list test differs | Six, list test differs |
+| Formatter and linter results recorded | Linter only | **No** | Yes | Formatter only | **No** |
+
+All 857 conformance checks passed. No workflow runs a formatter or linter.
+
+### Timings
+
+Four rounds with `node languages/tools/bench.mjs`, one section at a time, on a
+Ryzen 7 7840HS under WSL2 with Node 24.18.0. Blood 0.0.28 (`de7e0ab5`), Emscripten 5.0.7,
+Rust 1.94.0 and Zig 0.14.1 built the modules. WebGL calls are stubbed out. Parentheses show the
+spread between odd and even rounds including one clock tick. Lower is better.
+
+| Work per step or frame | Blood | C++ | Rust | Zig | JavaScript |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Siege with C++ physics, ms | 7.98 (0%) | 7.96 (0%) | 7.94 (1%) | 7.94 (1%) | 8.74 (0%) |
+| Rules at rest, µs | 83.7 (5%) | 87.1 (5%) | 90.8 (3%) | 90.8 (5%) | 114 (3%) |
+| Drawing list, µs | 164 (2%) | 176 (1%) | 238 (0%) | 168 (0%) | 258 (1%) |
+| Start Siege, ms | 7.00 (17%) | 7.22 (14%) | 3.62 (27%) | 7.22 (13%) | 10.8 (22%) |
+| Small manor collapse, ms | 12.0 (1%) | 10.8 (1%) | 11.0 (1%) | 11.2 (1%) | 49.8 (4%) |
+| Small manor rubble, ms | 22.7 (1%) | 20.2 (0%) | 20.8 (0%) | 21.1 (1%) | 65.5 (2%) |
+| Manor collapse, ms | 29.2 (1%) | 26.3 (1%) | 27.0 (1%) | 27.4 (1%) | 136 (2%) |
+| Great manor collapse, ms | 38.0 (2%) | 34.2 (1%) | 35.4 (1%) | 36.1 (0%) | 210 (0%) |
+| Graphics, 1,868 things, µs (24 rounds) | 105 (7%) | 90.7 (8%) | 79.8 (13%) | 89.9 (9%) | 297 (4%) |
+| Small manor, step and frame, ms | 12.5 (0%) | 11.3 (1%) | 11.4 (1%) | 11.6 (1%) | 52.7 (4%) |
+
+The first four rows use C++ physics. The collapse and rubble rows use the C++ game.
+The last row uses one language for all three parts.
+
+C++ has the fastest solver in every collapse and in rubble. Rust takes 2% to 4% longer, Zig 4% to
+6% and Blood 11% to 12%. JavaScript takes three to six times as long as C++. The Siege row cannot
+separate the four Wasm games. Startup moved between about 3.6 and 7.2 ms from run to run, so
+do not rank it.
+
+Graphics uses 24 rounds because an earlier run at four gave spreads of 17% to 57%, for an
+unknown reason.
+
+### Zig optimization
+
+A profile of Small manor, with Zig and C++ built to keep their functions apart, showed Zig's two main
+solver loops already level with C++. Zig lost time clipping box faces (1.7 ms per rubble step
+against 0.6) and warm starting (1.6 against 1.2).
+
+| Change | Effect on Zig |
+| --- | --- |
+| Clip into the caller's outline and count corners in a local, in [shapes.zig](zig/physics/shapes.zig). Hold list addresses and contact constants in locals, in [solver.zig](zig/physics/solver.zig) | Small manor collapse 11.69 to 11.20 ms, rubble 18.50 to 17.84 |
+| Reserve the draw groups once per frame, in [graphics.zig](zig/graphics.zig) | Frame time down about 10% |
+
+These compare builds run in turn in one process, with rubble timed over steps 500 to 599. The changes add
+22 lines, keep every safety check and use the same algorithm.
+
+Tried and left out:
+
+- Reserving contact and joint rows once per step, and holding the broad phase lists in locals, made
+  no clear difference.
+- Compiling separate solver loops with `comptime` saved under 1% and added 1.4 KB.
+- Avoiding Zig's `0xAA` fill of undefined memory, which safe builds do for each contact, saved about
+  1% at most.
+- Checking every view edge without leaving the loop early made graphics slower.
+
+### Downloads and memory
+
+| Cost | Blood | C++ | Rust | Zig | JavaScript |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Game, gzip KB | 27.6 | 20.8 | 25.3 | 21.1 | 12.8 |
+| Physics, gzip KB | 48.8 | 35.4 | 39.3 | 33.9 | 19.4 |
+| Graphics, gzip KB | 16.4 | 10.2 | 12.4 | 10.0 | 4.3 |
+| **All three, gzip KB** | **92.8** | **66.5** | **77.0** | **65.0** | **36.5** |
+| Physics memory, Small manor, MiB | 8.2 | 7.8 | 8.4 | 8.4 | — |
+| Physics memory, Manor, MiB | 10.5 | 10.0 | 10.3 | 13.3 | — |
+| Physics memory, Great manor, MiB | 14.8 | 14.6 | 14.8 | 18.9 | — |
+| All three modules, Small manor at step 500, MiB | 8.6 | 8.9 | 8.9 | 10.9 | — |
+
+Downloads leave out the shared page, loader, weapon models, shaders and sound.
+
+Wasm linear memory and the JavaScript heap measure different things. The separate heap
+sample after the same 500 steps retained 10.90 MiB on the V8 heap and 1.00 MiB in array
+buffers above the warm baseline. Earlier samples showed about 3.1 MiB in array buffers. The
+cause of the difference is unknown.
+
+### Compiled WebAssembly
+
+Counted with [Step 5](#step-5-inspect-compiled-webassembly). Zig and every game module are
+new here. The SIMD column counts `(v128|f32x4|i32x4|i8x16).` lines, with `f32x4.` in parentheses.
+
+| Module | Size (B) | Gz (B) | WAT lines | `f32` ops | SIMD (`f32x4`) | `memory.copy` | `unreachable` traps |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `game-blood` | 77,806 | 27,436 | 46,807 | 3,881 | 606 (19) | 19 | 79 |
+| `game-cpp` | 60,211 | 20,679 | 36,104 | 5,208 | 354 (35) | 11 | 92 |
+| `game-rust` | 63,021 | 25,273 | 36,890 | 4,273 | 291 (43) | 4 | 150 |
+| `game-zig` | 53,531 | 20,893 | 33,992 | 4,348 | 174 (84) | 9 | 94 |
+| `physics-blood` | 118,988 | 48,502 | 83,698 | 8,240 | 814 (333) | 73 | 84 |
+| `physics-cpp` | 80,750 | 35,136 | 61,238 | 7,014 | 976 (579) | 49 | 224 |
+| `physics-rust` | 90,264 | 39,093 | 62,609 | 6,456 | 897 (454) | 27 | 315 |
+| `physics-zig` | 75,782 | 33,700 | 57,375 | 7,187 | 528 (363) | 30 | 204 |
+| `graphics-blood` | 45,766 | 16,257 | 31,498 | 776 | 351 (92) | 17 | 56 |
+| `graphics-cpp` | 22,914 | 10,139 | 16,385 | 944 | 83 (14) | 7 | 50 |
+| `graphics-rust` | 31,109 | 12,248 | 19,767 | 501 | 202 (63) | 5 | 79 |
+| `graphics-zig` | 22,190 | 9,875 | 14,572 | 597 | 242 (32) | 6 | 72 |
+
+Zig has the smallest Wasm physics and graphics, and C++ the smallest Wasm game. Zig uses more `f32x4` than Blood in physics, but
+less than C++ and Rust. Trap counts cover the whole module, so they do not rank safety.
+
+### The same questions for each language
+
+| Question | Blood | C++ | Rust | Zig | JavaScript |
+| --- | --- | --- | --- | --- | --- |
+| Is the language stable? | No, 0.0.28 | Yes | Yes | No, before 1.0. 0.14.1 is pinned and 0.17.1 is out | Yes |
+| What stops a stale reference? | The compiler | Nothing | The compiler | Nothing | References stay valid |
+| Is unused code checked? | Yes, by `blood check`. The build checks names only | Yes | Yes | Names only | No |
+| What checks bounds and overflow? | On by default | Build flags | Bounds by default, overflow by a build setting | `ReleaseSafe` | Nothing. Reads give `undefined`, numbers lose precision |
+| What does the code work around? | Slices and field writes instead of element references | Indices held across calls that grow a list | `unsafe` calls at the module boundary | Indices held across calls, and method calls for vector sums | Packed buffers instead of objects in the solver |
+| What did the formatter and linter say? | `blood check` passes. `blood lint` exits cleanly with some advice | Not run | Both fail since the forts were added | `zig fmt --check` passes | Not run |
+
+Two corrections to the Rust evidence below:
+
+- **Rust does use `unsafe`.** Sixteen `unsafe { }` calls cross the WebAssembly boundary, in
+  the game's `phys.rs` and `page.rs`, the physics `lib.rs` and the graphics `gl.rs`. The rules, solver
+  and renderer have none. The earlier "zero `unsafe` across all lines" was too broad.
+- **Rust no longer passes its lint checks.** `cargo fmt --check` and three `clippy` lints fail in
+  `game/src/levels.rs`.
+
+### To finish evening it out
+
+1. Check that wrecks come to rest with JavaScript physics.
+2. Run all five on one phone and on the Apple M5.
+3. Repeat the list mistake inside the Zig and JavaScript games.
+4. Give an agent the same small change in all five languages and record attempts, errors and time.
+   No AI ergonomics score here has been tested that way.
+5. Fix the Rust lint failures, then decide on a formatter and linter for each language in CI.
+
 ## Sleeping joint fix (2027-01-01)
 
 A weld or limb added after one body fell asleep could read stale motion
@@ -144,6 +330,8 @@ took 83.8 ms. Its strength here is the game layer. With C++ handling physics,
 the JavaScript game took 8.90 ms per Siege step against C++'s 8.12 ms.
 
 ### Five-language scorecard
+
+**Dated note, 2027-01-02:** the [new scorecard](#scorecard) supersedes these scores.
 
 These are judgments out of ten for Bombard, with equal weight for each column.
 Performance rates the implementations relative to this field. Developer and AI
@@ -305,6 +493,8 @@ Firefox measurements were taken for this run.
 This document holds the full scorecard, measured evidence, WebAssembly disassembly and rerun recipe behind the summary in [README.md](README.md). Every implementation satisfies [CONTRACT.md](CONTRACT.md) to the last bit across all three WebAssembly modules (`game`, `physics` and `graphics`), verified by `node languages/tools/conformance.mjs` (`Everything agrees.`).
 
 ## Scorecard
+
+**Dated note, 2027-01-02:** the Rust claims about `unsafe` and lint checks below are [corrected above](#the-same-questions-for-each-language).
 
 Scores are out of 10 and reflect measured results from this repository on 2026-12-31.
 
@@ -491,17 +681,17 @@ Close heavy apps, plug in power and do not run sections in parallel:
 node languages/tools/bench.mjs
 ```
 
-Default is 4 rounds. Check the spread percentage printed in brackets for each line: if a background task spiked jitter (for example >5% on Manor or Great manor), wait for a quiet machine and rerun. Record all five sections (`game`, `physics`, `manors`, `graphics`, `mixes`), Wasm memory in MiB and compressed KB.
+Default is 4 rounds. Check the spread percentage printed in brackets for each line: if a background task spiked jitter (for example >5% on Manor or Great manor), wait for a quiet machine and rerun. If graphics spreads exceed 10%, use `node languages/tools/bench.mjs 24 graphics`, which takes under a minute. Record all five sections (`game`, `physics`, `manors`, `graphics`, `mixes`), Wasm memory in MiB and compressed KB.
 For the separate JavaScript heap and buffer sample, run
 `node --expose-gc languages/tools/bench.mjs 4 heap` after the timing run.
 
 ### Step 5: Inspect compiled WebAssembly
 
-Run Binaryen `wasm-dis` and `gzip -9` on the physics and graphics modules to track binary footprint, SIMD vectorization, copies and trap sites:
+Run Binaryen `wasm-dis` and `gzip -9` on all twelve Wasm modules to track binary footprint, SIMD vectorization, copies and trap sites:
 
 ```sh
 EMSDK="${EMSDK:-$HOME/emsdk}"
-for m in physics-blood physics-cpp physics-rust physics-zig graphics-blood graphics-cpp graphics-rust graphics-zig; do
+for m in game-blood game-cpp game-rust game-zig physics-blood physics-cpp physics-rust physics-zig graphics-blood graphics-cpp graphics-rust graphics-zig; do
   f="languages/dist/$m.wasm"
   sz=$(stat -f%z "$f" 2>/dev/null || stat -c%s "$f")
   gz=$(gzip -9c "$f" | wc -c | tr -d ' ')
@@ -539,6 +729,9 @@ On each target phone and desktop browser (recording device model, OS version and
 When rerunning in a few months as Blood evolves (or when adding a new compiler release or language):
 
 - **Check for new Blood ergonomics and codegen:** Look for `&mut T` element borrows/slices, `Vec::resize`/`fill`, user-defined operators, 32-bit `wasm32` indexing or improved `f32x4` SLP vectorization. If new language features let you remove slice-hoisting boilerplate cleanly without altering `CONTRACT.md` floating-point order, simplify the Blood implementation, re-verify `conformance.mjs`, and record both the line-count reduction and timing change.
+- **Ask the same questions of every language:** Update each row of [the comparison of all five](#the-same-questions-for-each-language), and check for newer Zig, Rust, Emscripten and Node releases as well as Blood. Give any optimization pass to all five, or record which ones missed it.
+- **Repeat each mistake the same way:** Make the [same edit](README.md#mistakes) in the same place in every version. Mark a result that came from a different test.
+- **Run the formatters and linters:** From `languages/rust`, run `cargo fmt --check` and `cargo clippy --workspace --target wasm32-unknown-unknown -- -D warnings`. From the repository root, run `.tools/zig/zig fmt --check languages/zig`. After a build, run `blood check .` and `blood lint .` in each `languages/build/blood-*` folder. No checks have been chosen for C++ or JavaScript yet.
 - **Re-check compiler defaults on every bump:** New Emscripten, Rust, Blood or Binaryen versions can change default LTO, SIMD, inlining or hardening behavior. Confirm flag parity in `build.sh` before benchmarking.
 - **Always re-measure all five languages together:** Never mix new numbers for one language with old numbers from a different Node version, OS update or machine. Keep previous dated snapshots intact and add a dated superseding section when publishing a new run.
 

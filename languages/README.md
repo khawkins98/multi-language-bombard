@@ -102,17 +102,23 @@ every push to `main`, or when someone starts it by hand.
 
 ## What it shows
 
-In the last run before adding the forts, **JavaScript took 49.8 ms per step
-and frame** during the Small manor collapse. Blood took 12.6 ms, Zig 12.2 ms,
-Rust 11.7 ms and C++ 11.4 ms in the same run.
-JavaScript had the smallest compressed download at 33.9 KB. Zig had the
-smallest WebAssembly download at 60.7 KB.
+On the Small manor collapse, with each language doing all three parts:
 
-These are Node CPU timings on a Ryzen 7 7840HS with WebGL calls stubbed out.
-See the [five-language rerun](EVALUATION.md#sleeping-joint-fix-2027-01-01)
-for timings, memory and downloads, and the
-[scorecard](EVALUATION.md#five-language-scorecard) for the tradeoffs when changing each version.
-The [original scorecard](EVALUATION.md#scorecard) covers Blood, C++ and Rust on Apple M5.
+| | Blood | C++ | Rust | Zig | JavaScript |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Step and frame, ms | 12.5 | 11.3 | 11.4 | 11.6 | 52.7 |
+| Compressed download, KB | 92.8 | 66.5 | 77.0 | 65.0 | 36.5 |
+| [Overall score](EVALUATION.md#scorecard), out of 10 | 7.3 | 8.3 | 8.8 | 7.8 | 6.5 |
+
+The four WebAssembly versions finish within 11% of each other. JavaScript has the smallest
+download and takes more than four times as long.
+
+These are Node CPU timings from 2027-01-02 on a Ryzen 7 7840HS with WebGL calls stubbed out.
+The languages have not all had the same scrutiny. See
+[what has been checked for each](EVALUATION.md#what-has-been-checked-for-each-language),
+the [full timings, memory and downloads](EVALUATION.md#timings) and the
+[reasons for each score](EVALUATION.md#scorecard).
+The [original scorecard](EVALUATION.md#scorecard-1) covers Blood, C++ and Rust on Apple M5.
 
 ### Code
 
@@ -123,26 +129,38 @@ strings, so they do not depend on line breaks.
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Shared maths | 38 / 343 | 40 / 338 | 95 / 390 | 92 / 547 | — |
 | Game | 1,071 / 7,077 | 1,050 / 6,678 | 1,260 / 6,673 | 1,039 / 6,442 | 864 / 5,392 |
-| Physics | 1,946 / 10,975 | 1,353 / 9,065 | 1,988 / 9,897 | 1,575 / 9,209 | 1,336 / 9,496 |
-| Graphics | 418 / 2,453 | 393 / 2,231 | 449 / 2,148 | 363 / 2,201 | 219 / 1,537 |
+| Physics | 1,946 / 10,975 | 1,353 / 9,065 | 1,988 / 9,897 | 1,594 / 9,240 | 1,336 / 9,496 |
+| Graphics | 418 / 2,453 | 393 / 2,231 | 449 / 2,148 | 366 / 2,204 | 219 / 1,537 |
 | Code to reach the other parts | 383 / 2,168 | 348 / 2,125 | 640 / 2,652 | 294 / 1,945 | 114 / 735 |
-| **All** | 3,856 / 23,016 | 3,184 / 20,437 | 4,432 / 21,760 | 3,363 / 20,344 | 2,533 / 17,160 |
+| **All** | 3,856 / 23,016 | 3,184 / 20,437 | 4,432 / 21,760 | 3,385 / 20,378 | 2,533 / 17,160 |
 
 JavaScript uses `Math` and keeps its vector helpers in physics. Its game calls the
 page and physics directly. Only the physics interface gets a separate count.
 The shared loader, page, sound system, weapon models and shaders are excluded for everyone.
 
-Blood has no operators for its own types, so `a + b * c` on vectors becomes
-`a.plus(b.times(c))`. The physics is full of such sums, and because Blood has no mutable
-element references into a list, keeping hot loops copy-free adds extra slice hoisting and
-field-by-field writes.
+The physics is full of vector sums, and each language writes them and avoids copies
+in its own way:
+
+- **Blood** has no operators for its own types, so `a + b * c` becomes `a.plus(b.times(c))`.
+  It has no mutable references to list elements either, so copy-free loops need extra
+  slices and field-by-field writes.
+- **C++** has operators and references. Nothing checks that a reference outlives a growing list.
+- **Rust** has operators and checked borrows. Its interface code is the longest of the five.
+- **Zig** has no operators for its own types, so sums read `a.add(b.mul(c))`. Pointers update
+  rows in place, unchecked when a list grows.
+- **JavaScript** has no operators for objects. Its solver spells out the arithmetic over packed buffers.
 
 ### Mistakes
 
-These changes were made deliberately in temporary copies. The original three
-columns come from the earlier comparison. For Zig and JavaScript, the list test
-grew a list and checked whether its first element kept the same address or
-object reference.
+These changes were made deliberately in temporary copies. The last two rows ran the
+same way in all five languages on 2027-01-02. For the first four, the Blood, C++ and
+Rust results come from the earlier comparison.
+
+The list test is not like for like. In the earlier comparison the C++ mistake changed the
+game. Zig and JavaScript only grew a separate list and checked whether its first element
+kept the same address or object reference. A later try held a part while it was being
+split in the C++ and Zig games. Both built without a warning, and two replays ended the
+same as before.
 
 | Mistake | Blood | C++ | Rust | Zig | JavaScript |
 | --- | --- | --- | --- | --- | --- |
@@ -150,6 +168,9 @@ object reference.
 | Keep hold of one part while the list grows | Will not build. A copy loses changes | Builds without a warning, then plays a different game | Will not build | Builds, but the address changes | The object reference survives |
 | Let the reload counter pass below zero | Stops | Stops with this build's checks | Stops with this build's checks | Stops in ReleaseSafe | Goes negative and blocks firing |
 | Fire without asking where the new shot is | Stops | Draws the frame without the shot | Draws the frame without the shot | Stops on mismatched lengths | Reads a zero pose from the spare buffer on the first shot |
+| Return the wrong type from a function nothing calls | Builds without a warning. `blood check` rejects it and suggests a fix | Will not build | Will not build | Builds without a warning | No types to check |
+| Use an unknown name in a function nothing calls | Will not build | Will not build | Will not build | Will not build | Passes `node --check` |
 
-Blood checks only the functions that something calls, so a mistake in unused code goes
-unnoticed.
+When building, Blood and Zig fully check only the functions that something calls. `blood check`
+covers the rest. The pinned Zig has no equivalent, so there a wrong type can go unnoticed until
+the function is used.
